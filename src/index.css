@@ -1,0 +1,66 @@
+@import "tailwindcss";
+
+@theme {
+  --font-sans: "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+
+  --color-collab-bg: #080610;
+  --color-collab-deep: #0D0818;
+  --color-collab-purple: #7928E8;
+  --color-collab-violet: #A348F5;
+  --color-collab-magenta: #C34CFF;
+  --color-collab-muted: #AAA4B7;
+}
+
+@layer base {
+  html {
+    background-color: #080610;
+    color: #ffffff;
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    color-scheme: dark;
+    overflow-x: clip;
+  }
+
+  body {
+    background-color: #080610;
+    color: #ffffff;
+    min-height: 100svh;
+    overflow-x: clip;
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    letter-spacing: 0.005em;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html {
+      scroll-behavior: auto;
+    }
+  }
+
+  :focus-visible {
+    outline: 2px solid #A348F5;
+    outline-offset: 2px;
+  }
+}
+
+.tabular-nums {
+  font-variant-numeric: tabular-nums;
+}
+
+.collab-logo-glow {
+  filter: drop-shadow(0 0 28px rgba(121, 40, 232, 0.45))
+    drop-shadow(0 0 64px rgba(163, 72, 245, 0.24));
+}
+
+.collab-logo-glow-subtle {
+  filter: drop-shadow(0 0 12px rgba(121, 40, 232, 0.42));
+}
+
+.safe-top {
+  padding-top: max(1rem, env(safe-area-inset-top));
+}
+
+.safe-bottom {
+  padding-bottom: max(1.5rem, env(safe-area-inset-bottom));
+}

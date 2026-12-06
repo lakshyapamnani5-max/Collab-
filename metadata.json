@@ -1,0 +1,6 @@
+{
+  "name": "COLLAB",
+  "description": "Create together. Grow together. Early access platform connecting creators, influencers, UGC creators, and brands through discovery, portfolios, and collaboration opportunities.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
