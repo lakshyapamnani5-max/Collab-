@@ -28,6 +28,19 @@ export interface SendWelcomeEmailResult {
   };
 }
 
+function cleanEnv(raw: string | undefined): string {
+  if (!raw) return '';
+  let val = raw.replace(/[\r\n]/g, '').trim();
+  // Strip accidental surrounding quotes pasted into hosting dashboards
+  if (
+    (val.startsWith('"') && val.endsWith('"')) ||
+    (val.startsWith("'") && val.endsWith("'"))
+  ) {
+    val = val.slice(1, -1).trim();
+  }
+  return val;
+}
+
 function normalizeEmail(raw: string): string {
   return raw.replace(/[\r\n]/g, '').trim().toLowerCase();
 }
@@ -91,18 +104,15 @@ export async function sendWelcomeEmailServer(
 
   const { subject, html, text } = buildWelcomeEmail(
     { email, name, role },
-    options.siteOrigin || process.env.APP_URL || 'https://collab.in'
+    options.siteOrigin || cleanEnv(process.env.APP_URL) || 'https://collab.in'
   );
 
-  const fromAddress = (process.env.EMAIL_FROM || 'COLLAB <hello@collab.in>').replace(
-    /[\r\n]/g,
-    ''
-  );
-  const replyTo = (process.env.EMAIL_REPLY_TO || 'hello@collab.in').replace(/[\r\n]/g, '');
+  const replyTo = cleanEnv(process.env.EMAIL_REPLY_TO) || 'hello@collab.in';
 
-  // Provider 1: Resend HTTPS API (recommended for Vercel & Cloud Run)
-  const resendApiKey = process.env.RESEND_API_KEY?.trim();
+  // Provider 1: Resend HTTPS API
+  const resendApiKey = cleanEnv(process.env.RESEND_API_KEY);
   if (resendApiKey) {
+    const fromAddress = cleanEnv(process.env.EMAIL_FROM) || 'COLLAB <hello@collab.in>';
     try {
       const response = await fetch('https://api.resend.com/emails', {
         method: 'POST',
@@ -121,13 +131,20 @@ export async function sendWelcomeEmailServer(
       });
 
       if (!response.ok) {
+        const errJson = (await response.json().catch(() => null)) as {
+          message?: string;
+        } | null;
+        const providerReason =
+          typeof errJson?.message === 'string' && errJson.message.trim()
+            ? errJson.message.trim().slice(0, 220)
+            : 'Verify your sender domain and EMAIL_FROM in Resend.';
         return {
           status: 502,
           body: {
             sent: false,
             configured: true,
             provider: 'resend',
-            message: 'Email provider rejected the delivery request. Verify your sender domain in Resend.',
+            message: `Resend rejected delivery: ${providerReason}`,
           },
         };
       }
@@ -139,7 +156,7 @@ export async function sendWelcomeEmailServer(
           sent: true,
           configured: true,
           provider: 'resend',
-          message: 'Welcome pre-release email sent.',
+          message: 'Welcome pre-release email sent via Resend.',
         },
       };
     } catch {
@@ -149,19 +166,21 @@ export async function sendWelcomeEmailServer(
           sent: false,
           configured: true,
           provider: 'resend',
-          message: 'Could not connect to email delivery service.',
+          message: 'Could not connect to Resend API.',
         },
       };
     }
   }
 
-  // Provider 2: Standard SMTP (Gmail App Password, Zoho Mail, Workspace, Postmark, etc.)
-  const smtpHost = process.env.SMTP_HOST?.trim();
-  const smtpUser = process.env.SMTP_USER?.trim();
-  const smtpPass = process.env.SMTP_PASS?.trim();
-  const smtpPort = Number(process.env.SMTP_PORT || 587);
+  // Provider 2: Standard SMTP (Google Workspace, Gmail App Password, Zoho, etc.)
+  const smtpHost = cleanEnv(process.env.SMTP_HOST);
+  const smtpUser = cleanEnv(process.env.SMTP_USER);
+  const smtpPass = cleanEnv(process.env.SMTP_PASS);
+  const smtpPort = Number(cleanEnv(process.env.SMTP_PORT) || 587);
 
   if (smtpHost && smtpUser && smtpPass) {
+    const fromAddress =
+      cleanEnv(process.env.EMAIL_FROM) || `COLLAB <${smtpUser}>`;
     try {
       const transporter = nodemailer.createTransport({
         host: smtpHost,
@@ -189,30 +208,43 @@ export async function sendWelcomeEmailServer(
           sent: true,
           configured: true,
           provider: 'smtp',
-          message: 'Welcome pre-release email sent.',
+          message: 'Welcome pre-release email sent via SMTP.',
         },
       };
-    } catch {
+    } catch (err) {
+      const code =
+        typeof err === 'object' && err !== null && 'code' in err
+          ? String((err as { code?: unknown }).code ?? '')
+          : '';
+      const responseCode =
+        typeof err === 'object' && err !== null && 'responseCode' in err
+          ? Number((err as { responseCode?: unknown }).responseCode)
+          : 0;
+      const hint =
+        responseCode === 535 || code === 'EAUTH'
+          ? 'Authentication failed — check SMTP_USER and use a 16-character App Password for SMTP_PASS.'
+          : code === 'ECONNECTION' || code === 'ETIMEDOUT'
+            ? `Could not connect to ${smtpHost}:${smtpPort}. Verify SMTP_HOST and SMTP_PORT (587 or 465).`
+            : 'SMTP delivery failed. Verify SMTP_HOST, SMTP_PORT, SMTP_USER, SMTP_PASS, and EMAIL_FROM.';
       return {
         status: 502,
         body: {
           sent: false,
           configured: true,
           provider: 'smtp',
-          message: 'SMTP delivery failed. Verify your SMTP credentials and port configuration.',
+          message: hint,
         },
       };
     }
   }
 
-  // Graceful fallback when mail secrets are not yet configured in environment
   return {
     status: 200,
     body: {
       sent: false,
       configured: false,
       message:
-        'Email delivery is not configured yet. Add RESEND_API_KEY or SMTP_HOST/SMTP_USER/SMTP_PASS to environment variables.',
+        'Email delivery is not configured yet. Add RESEND_API_KEY or SMTP_HOST/SMTP_USER/SMTP_PASS to environment variables and redeploy.',
     },
   };
 }

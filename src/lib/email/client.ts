@@ -24,6 +24,16 @@ export async function triggerWelcomeEmail(
       }),
     });
 
+    const contentType = response.headers.get('content-type') || '';
+    if (!contentType.includes('application/json')) {
+      return {
+        sent: false,
+        configured: false,
+        message:
+          'The /api/send-welcome-email route was not reached (returned HTML instead of JSON). Redeploy your app with the updated vercel.json.',
+      };
+    }
+
     const data = (await response.json().catch(() => null)) as WelcomeEmailResponse | null;
     if (data && typeof data.sent === 'boolean') {
       return data;

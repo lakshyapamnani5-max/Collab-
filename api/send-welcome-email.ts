@@ -10,11 +10,27 @@ interface VercelResponse extends ServerResponse {
   json: (payload: unknown) => void;
 }
 
+async function readRawBody(req: IncomingMessage): Promise<string> {
+  const chunks: Buffer[] = [];
+  let totalBytes = 0;
+  const maxBytes = 16 * 1024;
+
+  for await (const chunk of req) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    totalBytes += buf.length;
+    if (totalBytes > maxBytes) {
+      throw new Error('Request payload too large');
+    }
+    chunks.push(buf);
+  }
+  return Buffer.concat(chunks).toString('utf8');
+}
+
 async function parseBody(req: VercelRequest): Promise<Record<string, unknown>> {
-  if (req.body && typeof req.body === 'object') {
+  if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
     return req.body as Record<string, unknown>;
   }
-  if (typeof req.body === 'string') {
+  if (typeof req.body === 'string' && req.body.trim()) {
     try {
       const parsed = JSON.parse(req.body);
       return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
@@ -22,7 +38,14 @@ async function parseBody(req: VercelRequest): Promise<Record<string, unknown>> {
       return {};
     }
   }
-  return {};
+  try {
+    const raw = await readRawBody(req);
+    if (!raw.trim()) return {};
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+  } catch {
+    return {};
+  }
 }
 
 export default async function handler(req: VercelRequest, res: VercelResponse) {
