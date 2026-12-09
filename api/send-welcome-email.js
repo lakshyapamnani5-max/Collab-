@@ -305,7 +305,7 @@ export default async function handler(req, res) {
             typeof errJson?.message === 'string' && errJson.message.trim()
               ? errJson.message.trim().slice(0, 220)
               : 'Verify your sender domain and EMAIL_FROM in Resend.';
-          sendJson(res, 502, {
+          sendJson(res, 422, {
             sent: false,
             configured: true,
             provider: 'resend',
@@ -323,7 +323,7 @@ export default async function handler(req, res) {
         });
         return;
       } catch {
-        sendJson(res, 502, {
+        sendJson(res, 422, {
           sent: false,
           configured: true,
           provider: 'resend',
@@ -373,7 +373,7 @@ export default async function handler(req, res) {
             : code === 'ECONNECTION' || code === 'ETIMEDOUT'
               ? `Could not connect to ${smtpHost}:${smtpPort}. Verify SMTP_HOST and SMTP_PORT.`
               : 'SMTP delivery failed. Verify SMTP credentials and EMAIL_FROM.';
-        sendJson(res, 502, {
+        sendJson(res, 422, {
           sent: false,
           configured: true,
           provider: 'smtp',
