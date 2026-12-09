@@ -1,7 +1,11 @@
-import { LocalStorageEarlyAccessRepository } from './localStorageRepository';
+import { FirebaseRealtimeEarlyAccessRepository } from './firebaseRealtimeRepository';
 import { EarlyAccessRepository } from './types';
 
 export * from './types';
+export {
+  FirebaseRealtimeEarlyAccessRepository,
+  RTDB_EARLY_ACCESS_PATH,
+} from './firebaseRealtimeRepository';
 export {
   EARLY_ACCESS_STORAGE_KEY,
   LocalStorageEarlyAccessRepository,
@@ -11,11 +15,7 @@ export {
 } from './localStorageRepository';
 
 /**
- * Active early-access repository instance.
- *
- * Phase 1 (current): Browser Local Storage (device- and browser-specific).
- * Phase 2 (planned): Replace with FirebaseEarlyAccessRepository implementing
- * EarlyAccessRepository without modifying any UI component.
+ * Active early-access repository instance backed by Firebase Realtime Database.
  */
 export const earlyAccessRepository: EarlyAccessRepository =
-  new LocalStorageEarlyAccessRepository();
+  new FirebaseRealtimeEarlyAccessRepository();

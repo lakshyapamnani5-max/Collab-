@@ -1,0 +1,18 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "early_access": {
+      ".read": "auth != null && auth.token.email_verified == true && (auth.token.email == 'lakshaypamnani2@gmail.com' || auth.token.email == 'diyaartani003@gmail.com')",
+      ".write": "auth != null && auth.token.email_verified == true && (auth.token.email == 'lakshaypamnani2@gmail.com' || auth.token.email == 'diyaartani003@gmail.com')",
+      ".indexOn": ["createdAt", "role", "status"],
+      "$emailHash": {
+        ".write": "(!data.exists() && newData.exists()) || (auth != null && auth.token.email_verified == true && (auth.token.email == 'lakshaypamnani2@gmail.com' || auth.token.email == 'diyaartani003@gmail.com'))",
+        ".validate": "!newData.exists() || (newData.hasChildren(['id', 'name', 'email', 'role', 'createdAt', 'status']) && newData.child('id').isString() && newData.child('id').val() == $emailHash && newData.child('name').isString() && newData.child('name').val().length <= 120 && newData.child('email').isString() && newData.child('email').val().length >= 5 && newData.child('email').val().length <= 254 && (newData.child('role').val() == 'Creator' || newData.child('role').val() == 'Brand') && newData.child('createdAt').isString() && newData.child('createdAt').val().length <= 40 && ((!data.exists() && newData.child('status').val() == 'New') || (data.exists() && (newData.child('status').val() == 'New' || newData.child('status').val() == 'Reviewed' || newData.child('status').val() == 'Invited'))))",
+        "$other": {
+          ".validate": false
+        }
+      }
+    }
+  }
+}

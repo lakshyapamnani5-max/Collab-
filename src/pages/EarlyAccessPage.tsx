@@ -126,7 +126,7 @@ export function EarlyAccessPage() {
                   as <span className="text-white">{submittedRecord.role}</span>.
                 </p>
                 <p className="mt-4 text-xs leading-relaxed text-[#AAA4B7]/75">
-                  Saved locally in this browser for the initial preview release.
+                  We will reach out directly as invitations open.
                 </p>
                 <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
                   <button
@@ -270,8 +270,8 @@ export function EarlyAccessPage() {
                 </button>
 
                 <p className="pt-1 text-center text-[11px] leading-relaxed text-[#AAA4B7]/75">
-                  No spam, ever. During this initial preview, registrations are stored
-                  locally in your browser’s Local Storage rather than a cloud database.{' '}
+                  No spam, ever. We use your email solely to send your COLLAB early
+                  access invitation.{' '}
                   <a
                     href="/privacy"
                     onClick={(e) => {

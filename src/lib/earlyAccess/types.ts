@@ -22,6 +22,8 @@ export type RepositoryErrorCode =
   | 'DUPLICATE_EMAIL'
   | 'STORAGE_UNAVAILABLE'
   | 'STORAGE_WRITE_FAILED'
+  | 'PERMISSION_DENIED'
+  | 'NETWORK_ERROR'
   | 'NOT_FOUND';
 
 export class EarlyAccessRepositoryError extends Error {
@@ -36,15 +38,15 @@ export class EarlyAccessRepositoryError extends Error {
 
 /**
  * Backend-agnostic contract for early-access registration persistence.
- *
- * Initial release uses LocalStorageEarlyAccessRepository.
- * In Phase 2, implement FirebaseEarlyAccessRepository against this interface
- * and swap the exported singleton in src/lib/earlyAccess/index.ts without
- * changing the signup form or admin inbox UI.
+ * Supports one-time reads as well as optional real-time subscriptions for admin views.
  */
 export interface EarlyAccessRepository {
-  readonly storageMode: 'local_storage' | 'firebase';
+  readonly storageMode: 'local_storage' | 'firebase_rtdb';
   list(): Promise<EarlyAccessRecord[]>;
+  subscribe?: (
+    onRecords: (records: EarlyAccessRecord[]) => void,
+    onError: (error: EarlyAccessRepositoryError) => void
+  ) => () => void;
   register(input: EarlyAccessSubmission): Promise<EarlyAccessRecord>;
   updateStatus(id: string, status: RegistrationStatus): Promise<EarlyAccessRecord>;
   deleteById(id: string): Promise<void>;

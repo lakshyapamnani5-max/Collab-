@@ -51,12 +51,13 @@ export function TermsPage() {
           </section>
 
           <section>
-            <h2 className="text-base font-medium text-white">3. Local Storage Notice</h2>
+            <h2 className="text-base font-medium text-white">
+              3. Early Access Communications
+            </h2>
             <p className="mt-2.5">
-              In this initial release, early-access registrations are stored locally in
-              your browser’s Local Storage for preview purposes and are not synced
-              across devices. Features and technical infrastructure remain subject to
-              change prior to general launch.
+              By submitting your email address, you consent to receive early-access
+              invitations and launch updates from COLLAB. Features and availability
+              remain subject to change prior to general release.
             </p>
           </section>
 

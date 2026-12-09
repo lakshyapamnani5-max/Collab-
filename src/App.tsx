@@ -23,7 +23,7 @@ const PAGE_TITLES: Record<AppRoute, string> = {
   '/brands': 'For Brands — COLLAB',
   '/about': 'About — COLLAB',
   '/early-access': 'Join Early Access — COLLAB',
-  '/admin': 'Local Inbox — COLLAB',
+  '/admin': 'Admin Inbox — COLLAB',
   '/privacy': 'Privacy Policy — COLLAB',
   '/terms': 'Terms & Conditions — COLLAB',
 };

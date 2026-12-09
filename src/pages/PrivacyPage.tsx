@@ -40,35 +40,36 @@ export function PrivacyPage() {
 
           <section>
             <h2 className="text-base font-medium text-white">
-              2. Local Storage Preview Architecture
+              2. Information We Store
             </h2>
             <p className="mt-2.5">
-              During this initial release, early-access submissions (your optional name,
-              email address, selected account type, and registration timestamp) are
-              stored exclusively inside your own browser’s Local Storage under the key{' '}
-              <code className="font-mono text-white/85">collab_early_access</code>. No
-              registration data is transmitted to a remote server or cloud database in
-              this preview version.
+              When you register for early access, we store your optional name, normalized
+              email address, selected account type (Creator or Brand), and signup
+              timestamp in our Firebase Realtime Database solely to manage early-access
+              invitations and launch communications.
             </p>
           </section>
 
           <section>
             <h2 className="text-base font-medium text-white">
-              3. Control Over Your Data
+              3. Access Control &amp; Security
             </h2>
             <p className="mt-2.5">
-              Because registrations live locally in your browser, you can remove your
-              stored entries at any time by clearing site data in your browser settings
-              or using the local owner utility on the same browser.
+              Early-access registrations are not publicly readable. Access to view or
+              manage registrations is restricted to authorized COLLAB administrators
+              authenticated via Google Sign-In and enforced by Firebase Realtime
+              Database security rules.
             </p>
           </section>
 
           <section>
-            <h2 className="text-base font-medium text-white">4. Future Updates</h2>
+            <h2 className="text-base font-medium text-white">
+              4. Data Removal Requests
+            </h2>
             <p className="mt-2.5">
-              When COLLAB transitions to a hosted cloud database and authenticated
-              early-access onboarding in a future phase, this Privacy Policy will be
-              updated before any personal information is synced off-device.
+              We do not sell or rent your contact details. To request removal of your
+              early-access registration at any time, email us directly using the address
+              below.
             </p>
           </section>
 

@@ -71,7 +71,7 @@ export function Footer() {
               }}
               className="text-[#AAA4B7]/65 transition-colors hover:text-white whitespace-nowrap"
             >
-              Local Inbox
+              Admin
             </a>
           </div>
         </div>
@@ -80,7 +80,7 @@ export function Footer() {
           <p>
             © {SITE_CONFIG.copyrightYear} {SITE_CONFIG.brandName}. All rights reserved.
           </p>
-          <p>Early access preview · Local browser storage</p>
+          <p>Early access · Creator–brand collaboration platform</p>
         </div>
       </div>
     </footer>
