@@ -120,19 +120,15 @@ export default function CollabLogo3D({ className = '' }: CollabLogo3DProps) {
     const camera = new THREE.PerspectiveCamera(32, width / height, 0.1, 50);
     camera.position.set(0, 0, 5.4);
 
-    // Restrained purple/violet studio lighting rig
-    const hemiLight = new THREE.HemisphereLight(0xd9c2ff, 0x0d0818, 0.9);
+    // Restrained purple/violet studio lighting rig strictly for the 3D depth bevel layers
+    const hemiLight = new THREE.HemisphereLight(0x9b5cff, 0x080610, 0.45);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight(0xffffff, 1.05);
-    keyLight.position.set(2.4, 2.8, 4.2);
-    scene.add(keyLight);
-
-    const violetRim = new THREE.PointLight(0xa348f5, 3.6, 12);
+    const violetRim = new THREE.PointLight(0xa348f5, 2.8, 12);
     violetRim.position.set(-2.6, 1.2, 2.2);
     scene.add(violetRim);
 
-    const magentaFill = new THREE.PointLight(0xc34cff, 2.4, 12);
+    const magentaFill = new THREE.PointLight(0xc34cff, 2.0, 12);
     magentaFill.position.set(2.6, -1.6, 1.8);
     scene.add(magentaFill);
 
@@ -145,13 +141,14 @@ export default function CollabLogo3D({ className = '' }: CollabLogo3DProps) {
     // Soft radial violet ambient aura right behind the mark
     const haloTexture = createSoftHaloTexture();
     disposables.push(haloTexture);
-    const haloGeo = new THREE.PlaneGeometry(4.6, 4.6);
+    const haloGeo = new THREE.PlaneGeometry(4.8, 4.8);
     const haloMat = new THREE.MeshBasicMaterial({
       map: haloTexture,
       transparent: true,
       depthWrite: false,
+      toneMapped: false,
       blending: THREE.AdditiveBlending,
-      opacity: 0.9,
+      opacity: 0.95,
     });
     disposables.push(haloGeo, haloMat);
     const haloMesh = new THREE.Mesh(haloGeo, haloMat);
@@ -178,22 +175,23 @@ export default function CollabLogo3D({ className = '' }: CollabLogo3DProps) {
         logoTex.magFilter = THREE.LinearFilter;
         disposables.push(logoTex);
 
-        // Subtle rear extruded relief layers to create crisp 3D depth on slight rotation
-        const depthSlices = 8;
-        const depthSpan = 0.085;
+        // Subtle rear extruded relief layers for crisp 3D thickness during gentle rotation
+        const depthSlices = 10;
+        const depthSpan = 0.095;
         for (let i = depthSlices; i >= 1; i--) {
           const t = i / depthSlices;
           const sliceMat = new THREE.MeshStandardMaterial({
             map: logoTex,
-            color: new THREE.Color('#3b1578').lerp(new THREE.Color('#6a22cc'), 1 - t),
-            emissive: new THREE.Color('#7928E8'),
+            color: new THREE.Color('#2a0d5c').lerp(new THREE.Color('#6b21d6'), 1 - t),
+            emissive: new THREE.Color('#5a18c4'),
             emissiveMap: logoTex,
-            emissiveIntensity: 0.14 * (1 - t * 0.65),
-            roughness: 0.42,
-            metalness: 0.25,
+            emissiveIntensity: 0.25 * (1 - t * 0.6),
+            roughness: 0.35,
+            metalness: 0.35,
+            envMapIntensity: 0.45,
             transparent: true,
             alphaTest: 0.18,
-            opacity: 0.92,
+            opacity: 0.96,
             depthWrite: true,
           });
           disposables.push(sliceMat);
@@ -202,16 +200,13 @@ export default function CollabLogo3D({ className = '' }: CollabLogo3DProps) {
           logoGroup.add(sliceMesh);
         }
 
-        // Exact original front face — preserves authentic supplied colors & gradients
-        const frontMat = new THREE.MeshStandardMaterial({
+        // Exact original front face — unlit & non-tone-mapped so supplied sRGB colors
+        // render at 100% authentic vibrancy without ACESFilmic desaturation or glare
+        const frontMat = new THREE.MeshBasicMaterial({
           map: logoTex,
-          emissive: new THREE.Color('#ffffff'),
-          emissiveMap: logoTex,
-          emissiveIntensity: 0.42,
-          roughness: 0.26,
-          metalness: 0.12,
           transparent: true,
-          alphaTest: 0.04,
+          alphaTest: 0.02,
+          toneMapped: false,
           side: THREE.FrontSide,
         });
         disposables.push(frontMat);
@@ -220,12 +215,13 @@ export default function CollabLogo3D({ className = '' }: CollabLogo3DProps) {
         frontMesh.position.z = 0.004;
         logoGroup.add(frontMesh);
 
-        // Subtle rear specular face for edge completeness
+        // Subtle rear face for edge completeness
         const backMat = new THREE.MeshStandardMaterial({
           map: logoTex,
-          color: new THREE.Color('#4d1c9c'),
-          roughness: 0.5,
-          metalness: 0.2,
+          color: new THREE.Color('#3c1482'),
+          roughness: 0.45,
+          metalness: 0.25,
+          envMapIntensity: 0.35,
           transparent: true,
           alphaTest: 0.15,
           side: THREE.BackSide,
