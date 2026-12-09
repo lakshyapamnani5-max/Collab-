@@ -1,10 +1,19 @@
+import fs from 'fs';
+
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const IP_WINDOW_MS = 10 * 60 * 1000;
 const MAX_REQUESTS_PER_IP = 8;
+const MAX_ADMIN_REQUESTS_PER_IP = 150;
 const EMAIL_COOLDOWN_MS = 10 * 60 * 1000;
+
+const ADMIN_ALLOWLIST_SET = new Set([
+  'lakshaypamnani2@gmail.com',
+  'diyaartani003@gmail.com',
+]);
 
 const ipBuckets = new Map();
 const recentRecipientSends = new Map();
+let cachedFirebaseApiKey = null;
 
 function cleanEnv(raw) {
   if (!raw || typeof raw !== 'string') return '';
@@ -18,6 +27,76 @@ function cleanEnv(raw) {
   return val;
 }
 
+function getFirebaseWebApiKey() {
+  if (cachedFirebaseApiKey !== null) return cachedFirebaseApiKey;
+  const envKey = cleanEnv(process.env.FIREBASE_WEB_API_KEY);
+  if (envKey) {
+    cachedFirebaseApiKey = envKey;
+    return cachedFirebaseApiKey;
+  }
+  try {
+    const raw = fs.readFileSync(
+      new URL('../src/lib/firebase/firebase-config.json', import.meta.url),
+      'utf8'
+    );
+    const parsed = JSON.parse(raw);
+    cachedFirebaseApiKey = typeof parsed?.apiKey === 'string' ? parsed.apiKey.trim() : '';
+  } catch {
+    cachedFirebaseApiKey = '';
+  }
+  return cachedFirebaseApiKey;
+}
+
+async function verifyAuthorizedAdmin(req) {
+  const authHeader =
+    typeof req.headers?.authorization === 'string'
+      ? req.headers.authorization
+      : typeof req.headers?.Authorization === 'string'
+        ? req.headers.Authorization
+        : '';
+
+  if (!authHeader.startsWith('Bearer ')) {
+    return { authorized: false, email: null };
+  }
+
+  const idToken = authHeader.slice(7).trim();
+  if (!idToken || idToken.length > 4096) {
+    return { authorized: false, email: null };
+  }
+
+  const apiKey = getFirebaseWebApiKey();
+  if (!apiKey) {
+    return { authorized: false, email: null };
+  }
+
+  try {
+    const response = await fetch(
+      `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(apiKey)}`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ idToken }),
+      }
+    );
+
+    if (!response.ok) {
+      return { authorized: false, email: null };
+    }
+
+    const data = await response.json().catch(() => null);
+    const account = Array.isArray(data?.users) ? data.users[0] : null;
+    const email = typeof account?.email === 'string' ? account.email.trim().toLowerCase() : '';
+    const emailVerified = Boolean(account?.emailVerified);
+
+    if (email && emailVerified && ADMIN_ALLOWLIST_SET.has(email)) {
+      return { authorized: true, email };
+    }
+    return { authorized: false, email: email || null };
+  } catch {
+    return { authorized: false, email: null };
+  }
+}
+
 function escapeHtml(value) {
   return String(value)
     .replace(/&/g, '&amp;')
@@ -27,7 +106,7 @@ function escapeHtml(value) {
     .replace(/'/g, '&#39;');
 }
 
-function buildHtmlAndText(name, role, siteOrigin) {
+function buildWelcomeHtmlAndText(name, role, siteOrigin) {
   const greetingName = name ? `, ${escapeHtml(name)}` : '';
   const plainGreetingName = name ? `, ${name}` : '';
   const roleLine =
@@ -36,7 +115,7 @@ function buildHtmlAndText(name, role, siteOrigin) {
       : 'As a Creator pre-release member, you will be among the first to build your COLLAB portfolio, get discovered by aligned brands, and receive direct collaboration opportunities.';
 
   const subject = 'Welcome to COLLAB — You have been selected for pre-release';
-  const cleanOrigin = String(siteOrigin || 'https://collab.in').replace(/\/+$/, '');
+  const cleanOrigin = String(siteOrigin || 'https://collabapp.in').replace(/\/+$/, '');
   const logoUrl = `${cleanOrigin}/assets/aistudio/file_00000000e91c8208929df1fe883a92bd_8beebca2.png`;
 
   const html = `<!doctype html>
@@ -140,6 +219,121 @@ function buildHtmlAndText(name, role, siteOrigin) {
   return { subject, html, text };
 }
 
+function buildInstagramHtmlAndText(name, role, siteOrigin) {
+  const greetingName = name ? `, ${escapeHtml(name)}` : '';
+  const plainGreetingName = name ? `, ${name}` : '';
+  const roleHighlight =
+    role === 'Brand'
+      ? 'We are sharing early product previews, pre-release rollout dates, and curated creator spotlights on Instagram before anywhere else.'
+      : 'We are sharing sneak peeks of creator portfolios, pre-release rollout dates, and first-wave brand collaboration drops on Instagram before anywhere else.';
+
+  const subject = 'Follow COLLAB on Instagram for live pre-release updates';
+  const cleanOrigin = String(siteOrigin || 'https://collabapp.in').replace(/\/+$/, '');
+  const logoUrl = `${cleanOrigin}/assets/aistudio/file_00000000e91c8208929df1fe883a92bd_8beebca2.png`;
+
+  const html = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="supported-color-schemes" content="dark" />
+    <title>${escapeHtml(subject)}</title>
+  </head>
+  <body style="margin:0;padding:0;background-color:#080610;color:#ffffff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background-color:#080610;padding:40px 16px;">
+      <tr>
+        <td align="center">
+          <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:560px;background-color:#0D0818;border:1px solid #221A34;border-radius:20px;overflow:hidden;">
+            <tr>
+              <td style="height:3px;background:linear-gradient(90deg,#7928E8 0%,#A348F5 55%,#C34CFF 100%);font-size:0;line-height:0;">&nbsp;</td>
+            </tr>
+            <tr>
+              <td align="center" style="padding:40px 36px 24px 36px;">
+                <img src="${escapeHtml(logoUrl)}" alt="COLLAB" width="76" height="69" style="display:block;border:0;outline:none;text-decoration:none;margin:0 auto 14px auto;" />
+                <div style="font-size:15px;font-weight:600;letter-spacing:0.28em;color:#ffffff;padding-left:0.28em;">COLLAB</div>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:8px 36px 32px 36px;">
+                <p style="margin:0 0 12px 0;font-size:11px;font-weight:600;letter-spacing:0.24em;text-transform:uppercase;color:#C34CFF;">
+                  STAY CONNECTED
+                </p>
+                <h1 style="margin:0 0 18px 0;font-size:28px;line-height:1.22;font-weight:500;letter-spacing:-0.02em;color:#ffffff;">
+                  Follow COLLAB on Instagram${greetingName}.
+                </h1>
+                <p style="margin:0 0 16px 0;font-size:16px;line-height:1.65;color:#ffffff;">
+                  Do not miss a single pre-release drop or launch update.
+                </p>
+                <p style="margin:0 0 24px 0;font-size:14px;line-height:1.7;color:#AAA4B7;">
+                  ${escapeHtml(roleHighlight)}
+                </p>
+                <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background-color:#080610;border:1px solid #1E1630;border-radius:12px;margin-bottom:28px;">
+                  <tr>
+                    <td style="padding:16px 20px;">
+                      <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
+                        <tr>
+                          <td style="font-size:11px;letter-spacing:0.14em;text-transform:uppercase;color:#AAA4B7;padding-bottom:6px;">Official Instagram</td>
+                          <td align="right" style="font-size:13px;font-weight:600;color:#C34CFF;padding-bottom:6px;">@_collab_app</td>
+                        </tr>
+                        <tr>
+                          <td style="font-size:11px;letter-spacing:0.14em;text-transform:uppercase;color:#AAA4B7;padding-top:6px;border-top:1px solid #1A132A;">What we share</td>
+                          <td align="right" style="font-size:13px;font-weight:500;color:#ffffff;padding-top:6px;border-top:1px solid #1A132A;">Launch dates, previews &amp; cohort alerts</td>
+                        </tr>
+                      </table>
+                    </td>
+                  </tr>
+                </table>
+                <p style="margin:0 0 28px 0;font-size:14px;line-height:1.7;color:#AAA4B7;">
+                  Tap below to follow <strong style="color:#ffffff;font-weight:500;">@_collab_app</strong> and turn on notifications so you are first in line when your pre-release cohort opens.
+                </p>
+                <table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                  <tr>
+                    <td align="center" style="border-radius:999px;background:linear-gradient(90deg,#7928E8 0%,#A348F5 55%,#C34CFF 100%);">
+                      <a href="https://instagram.com/_collab_app" target="_blank" rel="noreferrer" style="display:inline-block;padding:13px 28px;font-size:13px;font-weight:500;color:#ffffff;text-decoration:none;letter-spacing:0.02em;">
+                        Follow @_collab_app on Instagram &rarr;
+                      </a>
+                    </td>
+                  </tr>
+                </table>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:22px 36px 28px 36px;border-top:1px solid #1E1630;">
+                <p style="margin:0 0 6px 0;font-size:13px;color:#ffffff;font-weight:500;">
+                  Create together. <span style="color:#A348F5;">Grow together.</span>
+                </p>
+                <p style="margin:0;font-size:12px;line-height:1.6;color:#7C768C;">
+                  COLLAB &middot; <a href="mailto:hello@collab.in" style="color:#AAA4B7;text-decoration:none;">hello@collab.in</a> &middot; <a href="https://instagram.com/_collab_app" style="color:#AAA4B7;text-decoration:none;">@_collab_app</a>
+                </p>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+
+  const text = [
+    `Follow COLLAB on Instagram${plainGreetingName}.`,
+    '',
+    'Do not miss a single pre-release drop or launch update.',
+    '',
+    roleHighlight,
+    '',
+    'Official Instagram: @_collab_app',
+    'Link: https://instagram.com/_collab_app',
+    '',
+    'Follow @_collab_app to get launch dates, previews, and cohort alerts first.',
+    '',
+    'Create together. Grow together.',
+    'COLLAB · hello@collab.in · https://instagram.com/_collab_app',
+  ].join('\n');
+
+  return { subject, html, text };
+}
+
 async function readRawBody(req) {
   const chunks = [];
   let totalBytes = 0;
@@ -201,6 +395,7 @@ export default async function handler(req, res) {
         ok: true,
         configured: Boolean(provider),
         provider,
+        templates: ['welcome', 'instagram'],
       });
       return;
     }
@@ -229,7 +424,21 @@ export default async function handler(req, res) {
         ? body.name.replace(/[\r\n]+/g, ' ').trim().slice(0, 120)
         : '';
     const role = body.role === 'Brand' ? 'Brand' : 'Creator';
+    const template = body.template === 'instagram' ? 'instagram' : 'welcome';
     const allowResend = Boolean(body.allowResend);
+
+    const adminCheck = await verifyAuthorizedAdmin(req);
+
+    // Admin-only Instagram updates template requires verified allowlisted Firebase admin token
+    if (template === 'instagram' && !adminCheck.authorized) {
+      sendJson(res, 403, {
+        sent: false,
+        configured: true,
+        template,
+        message: 'Only signed-in COLLAB admins can send the Instagram updates email.',
+      });
+      return;
+    }
 
     const forwarded = req.headers?.['x-forwarded-for'];
     const clientIp = Array.isArray(forwarded)
@@ -239,25 +448,30 @@ export default async function handler(req, res) {
         : req.socket?.remoteAddress || 'unknown';
 
     const now = Date.now();
-    const existing = (ipBuckets.get(clientIp) ?? []).filter((ts) => now - ts < IP_WINDOW_MS);
-    if (existing.length >= MAX_REQUESTS_PER_IP) {
+    const bucketKey = adminCheck.authorized ? `admin:${adminCheck.email}` : `ip:${clientIp}`;
+    const maxAllowed = adminCheck.authorized ? MAX_ADMIN_REQUESTS_PER_IP : MAX_REQUESTS_PER_IP;
+    const existing = (ipBuckets.get(bucketKey) ?? []).filter((ts) => now - ts < IP_WINDOW_MS);
+    if (existing.length >= maxAllowed) {
       sendJson(res, 429, {
         sent: false,
         configured: true,
+        template,
         message: 'Too many email requests from this network. Please wait a few minutes.',
       });
       return;
     }
     existing.push(now);
-    ipBuckets.set(clientIp, existing);
+    ipBuckets.set(bucketKey, existing);
 
-    if (!allowResend) {
-      const lastSent = recentRecipientSends.get(rawEmail);
+    const cooldownKey = `${template}:${rawEmail}`;
+    if (!(allowResend && adminCheck.authorized)) {
+      const lastSent = recentRecipientSends.get(cooldownKey);
       if (lastSent && now - lastSent < EMAIL_COOLDOWN_MS) {
         sendJson(res, 429, {
           sent: false,
           configured: true,
-          message: 'A welcome email was already sent to this address recently.',
+          template,
+          message: 'This email was already sent to this address recently.',
         });
         return;
       }
@@ -275,13 +489,19 @@ export default async function handler(req, res) {
           : '';
     const siteOrigin = host
       ? `${proto}://${host}`
-      : cleanEnv(process.env.APP_URL) || 'https://collab.in';
+      : cleanEnv(process.env.APP_URL) || 'https://collabapp.in';
     const replyTo = cleanEnv(process.env.EMAIL_REPLY_TO) || 'hello@collab.in';
-    const { subject, html, text } = buildHtmlAndText(name, role, siteOrigin);
+    const { subject, html, text } =
+      template === 'instagram'
+        ? buildInstagramHtmlAndText(name, role, siteOrigin)
+        : buildWelcomeHtmlAndText(name, role, siteOrigin);
+
+    const templateLabel =
+      template === 'instagram' ? 'Instagram follow updates email' : 'Welcome pre-release email';
 
     // Provider 1: Resend (uses native fetch — zero external packages needed)
     if (resendApiKey) {
-      const fromAddress = cleanEnv(process.env.EMAIL_FROM) || 'COLLAB <hello@collab.in>';
+      const fromAddress = cleanEnv(process.env.EMAIL_FROM) || 'COLLAB <hello@collabapp.in>';
       try {
         const response = await fetch('https://api.resend.com/emails', {
           method: 'POST',
@@ -309,17 +529,19 @@ export default async function handler(req, res) {
             sent: false,
             configured: true,
             provider: 'resend',
+            template,
             message: `Resend rejected delivery: ${reason}`,
           });
           return;
         }
 
-        recentRecipientSends.set(rawEmail, now);
+        recentRecipientSends.set(cooldownKey, now);
         sendJson(res, 200, {
           sent: true,
           configured: true,
           provider: 'resend',
-          message: 'Welcome pre-release email sent via Resend.',
+          template,
+          message: `${templateLabel} sent via Resend.`,
         });
         return;
       } catch {
@@ -327,6 +549,7 @@ export default async function handler(req, res) {
           sent: false,
           configured: true,
           provider: 'resend',
+          template,
           message: 'Could not connect to Resend API.',
         });
         return;
@@ -355,12 +578,13 @@ export default async function handler(req, res) {
           text,
         });
 
-        recentRecipientSends.set(rawEmail, now);
+        recentRecipientSends.set(cooldownKey, now);
         sendJson(res, 200, {
           sent: true,
           configured: true,
           provider: 'smtp',
-          message: 'Welcome pre-release email sent via SMTP.',
+          template,
+          message: `${templateLabel} sent via SMTP.`,
         });
         return;
       } catch (err) {
@@ -377,6 +601,7 @@ export default async function handler(req, res) {
           sent: false,
           configured: true,
           provider: 'smtp',
+          template,
           message: hint,
         });
         return;
@@ -386,6 +611,7 @@ export default async function handler(req, res) {
     sendJson(res, 200, {
       sent: false,
       configured: false,
+      template,
       message:
         'Email delivery is not configured yet. Add RESEND_API_KEY or SMTP_HOST/SMTP_USER/SMTP_PASS to environment variables and redeploy.',
     });
@@ -393,7 +619,7 @@ export default async function handler(req, res) {
     sendJson(res, 500, {
       sent: false,
       configured: true,
-      message: 'Unexpected server error while sending welcome email.',
+      message: 'Unexpected server error while sending email.',
     });
   }
 }

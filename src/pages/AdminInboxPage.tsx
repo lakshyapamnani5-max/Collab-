@@ -6,6 +6,7 @@ import {
   ArrowLeft,
   Download,
   Eye,
+  Instagram,
   Loader2,
   Lock,
   LogOut,
@@ -27,7 +28,11 @@ import {
   serializeRecordsToCsv,
 } from '../lib/earlyAccess';
 import { triggerWelcomeEmail } from '../lib/email/client';
-import { buildWelcomeEmail, buildWelcomeMailtoHref } from '../lib/email/welcomeTemplate';
+import {
+  EmailTemplateId,
+  buildEmailByTemplate,
+  buildWelcomeMailtoHref,
+} from '../lib/email/welcomeTemplate';
 import {
   firebaseAuth,
   googleAuthProvider,
@@ -92,7 +97,18 @@ export function AdminInboxPage() {
 
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [previewEmailOpen, setPreviewEmailOpen] = useState(false);
-  const [sendingEmailId, setSendingEmailId] = useState<string | null>(null);
+  const [previewTemplate, setPreviewTemplate] = useState<EmailTemplateId>('welcome');
+  const [instagramModalOpen, setInstagramModalOpen] = useState(false);
+  const [instagramMode, setInstagramMode] = useState<'list' | 'custom'>('list');
+  const [customEmail, setCustomEmail] = useState('');
+  const [customName, setCustomName] = useState('');
+  const [customRole, setCustomRole] = useState<AccountRole>('Creator');
+  const [bulkSending, setBulkSending] = useState(false);
+  const [bulkProgress, setBulkProgress] = useState<{ sent: number; failed: number; total: number } | null>(null);
+  const [sendingAction, setSendingAction] = useState<{
+    id: string;
+    template: EmailTemplateId;
+  } | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
 
   const authorized = isAuthorizedAdmin(user);
@@ -156,16 +172,17 @@ export function AdminInboxPage() {
   }, [authReady, authorized]);
 
   useEffect(() => {
-    if (!confirmClearOpen && !previewEmailOpen) return;
+    if (!confirmClearOpen && !previewEmailOpen && !instagramModalOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
+      if (e.key === 'Escape' && !bulkSending) {
         setConfirmClearOpen(false);
         setPreviewEmailOpen(false);
+        setInstagramModalOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [confirmClearOpen, previewEmailOpen]);
+  }, [confirmClearOpen, previewEmailOpen, instagramModalOpen, bulkSending]);
 
   const handleGoogleSignIn = useCallback(async () => {
     setAuthError(null);
@@ -270,24 +287,126 @@ export function AdminInboxPage() {
     }
   };
 
-  const handleResendWelcomeEmail = async (record: EarlyAccessRecord) => {
+  const handleSendRowEmail = async (
+    record: EarlyAccessRecord,
+    template: EmailTemplateId
+  ) => {
+    if (!user) return;
     setError(null);
     setActionNotice(null);
-    setSendingEmailId(record.id);
+    setSendingAction({ id: record.id, template });
     try {
+      const idToken = await user.getIdToken();
       const result = await triggerWelcomeEmail({
         email: record.email,
         name: record.name,
         role: record.role,
+        template,
         allowResend: true,
+        idToken,
       });
       if (result.sent) {
-        setActionNotice(`Welcome HTML email sent to ${record.email}.`);
+        const label =
+          template === 'instagram'
+            ? 'Instagram updates HTML email'
+            : 'Welcome HTML email';
+        setActionNotice(`${label} sent to ${record.email}.`);
       } else {
         setError(result.message);
       }
+    } catch {
+      setError('Unable to verify admin session before sending email.');
     } finally {
-      setSendingEmailId(null);
+      setSendingAction(null);
+    }
+  };
+
+  const handleOpenInstagramModal = () => {
+    setError(null);
+    setBulkProgress(null);
+    setInstagramMode(filteredRecords.length > 0 ? 'list' : 'custom');
+    setInstagramModalOpen(true);
+  };
+
+  const handleSendInstagramCampaign = async () => {
+    if (!user || bulkSending) return;
+    setError(null);
+    setActionNotice(null);
+
+    let targets: Array<{ email: string; name: string; role: AccountRole }> = [];
+    if (instagramMode === 'custom') {
+      const cleanedEmail = customEmail.trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(cleanedEmail)) {
+        setError('Please enter a valid recipient email address.');
+        return;
+      }
+      targets = [{ email: cleanedEmail, name: customName.trim(), role: customRole }];
+    } else {
+      targets = filteredRecords.map((r) => ({
+        email: r.email,
+        name: r.name,
+        role: r.role,
+      }));
+    }
+
+    if (targets.length === 0) return;
+
+    setBulkSending(true);
+    setBulkProgress({ sent: 0, failed: 0, total: targets.length });
+
+    let sent = 0;
+    let failed = 0;
+    let lastError = '';
+
+    try {
+      const idToken = await user.getIdToken();
+      for (let i = 0; i < targets.length; i += 1) {
+        const target = targets[i];
+        const result = await triggerWelcomeEmail({
+          email: target.email,
+          name: target.name,
+          role: target.role,
+          template: 'instagram',
+          allowResend: true,
+          idToken,
+        });
+        if (result.sent) {
+          sent += 1;
+        } else {
+          failed += 1;
+          lastError = result.message;
+        }
+        setBulkProgress({ sent, failed, total: targets.length });
+
+        // Pace batch sends to respect Resend's 2 requests/second limit
+        if (i < targets.length - 1) {
+          await new Promise((resolve) => setTimeout(resolve, 600));
+        }
+      }
+
+      if (sent > 0 && failed === 0) {
+        setActionNotice(
+          sent === 1
+            ? `Instagram updates HTML email sent to ${targets[0].email}.`
+            : `Instagram updates HTML email sent to all ${sent} recipient(s).`
+        );
+        setInstagramModalOpen(false);
+        if (instagramMode === 'custom') {
+          setCustomEmail('');
+          setCustomName('');
+        }
+      } else if (sent > 0 && failed > 0) {
+        setActionNotice(
+          `Sent Instagram updates email to ${sent} of ${targets.length} recipient(s).`
+        );
+        setError(`${failed} email(s) could not be delivered: ${lastError}`);
+      } else {
+        setError(lastError || 'Unable to send Instagram updates email.');
+      }
+    } catch {
+      setError('Unable to verify admin session before sending Instagram emails.');
+    } finally {
+      setBulkSending(false);
     }
   };
 
@@ -508,7 +627,17 @@ export function AdminInboxPage() {
             <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
-                onClick={() => setPreviewEmailOpen(true)}
+                onClick={handleOpenInstagramModal}
+                className="inline-flex items-center gap-2 rounded-lg border border-[#C34CFF]/40 bg-gradient-to-r from-[#7928E8]/25 to-[#C34CFF]/20 px-3.5 py-2 text-xs font-medium text-white transition-all hover:border-[#C34CFF]/75 hover:brightness-110 whitespace-nowrap"
+              >
+                <Instagram className="w-3.5 h-3.5 text-[#C34CFF]" strokeWidth={1.8} />
+                <span>Send Instagram Mail</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setPreviewEmailOpen(true);
+                }}
                 className="inline-flex items-center gap-2 rounded-lg border border-white/[0.1] bg-[#0D0818] px-3.5 py-2 text-xs font-medium text-[#AAA4B7] transition-colors hover:border-[#A348F5]/60 hover:text-white whitespace-nowrap"
               >
                 <Eye className="w-3.5 h-3.5 text-[#A348F5]" strokeWidth={1.7} />
@@ -735,16 +864,32 @@ export function AdminInboxPage() {
                           <div className="inline-flex items-center justify-end gap-1">
                             <button
                               type="button"
-                              onClick={() => handleResendWelcomeEmail(record)}
-                              disabled={sendingEmailId === record.id}
+                              onClick={() => handleSendRowEmail(record, 'welcome')}
+                              disabled={sendingAction?.id === record.id}
                               title="Send HTML pre-release welcome email"
                               aria-label={`Send welcome email to ${record.email}`}
                               className="inline-flex items-center justify-center rounded-lg p-2 text-[#AAA4B7] transition-colors hover:bg-[#7928E8]/20 hover:text-white disabled:opacity-50"
                             >
-                              {sendingEmailId === record.id ? (
+                              {sendingAction?.id === record.id &&
+                              sendingAction.template === 'welcome' ? (
                                 <Loader2 className="w-4 h-4 animate-spin text-[#A348F5]" />
                               ) : (
                                 <Send className="w-4 h-4" strokeWidth={1.6} />
+                              )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => handleSendRowEmail(record, 'instagram')}
+                              disabled={sendingAction?.id === record.id}
+                              title="Send Follow on Instagram HTML updates email"
+                              aria-label={`Send Instagram updates email to ${record.email}`}
+                              className="inline-flex items-center justify-center rounded-lg p-2 text-[#AAA4B7] transition-colors hover:bg-[#C34CFF]/20 hover:text-[#C34CFF] disabled:opacity-50"
+                            >
+                              {sendingAction?.id === record.id &&
+                              sendingAction.template === 'instagram' ? (
+                                <Loader2 className="w-4 h-4 animate-spin text-[#C34CFF]" />
+                              ) : (
+                                <Instagram className="w-4 h-4" strokeWidth={1.6} />
                               )}
                             </button>
                             <a
@@ -816,6 +961,224 @@ export function AdminInboxPage() {
           </div>
         </div>
       )}
+      {/* Send Follow on Instagram HTML Email Modal */}
+      {instagramModalOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="instagram-mail-dialog-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/75 p-4 sm:p-6 backdrop-blur-sm"
+        >
+          <div className="w-full max-w-lg rounded-2xl border border-white/[0.1] bg-[#0D0818] p-6 shadow-2xl">
+            <div className="flex items-start justify-between gap-4">
+              <div>
+                <p className="text-[11px] font-medium tracking-[0.22em] text-[#C34CFF] uppercase">
+                  ADMIN HTML EMAIL
+                </p>
+                <h2
+                  id="instagram-mail-dialog-title"
+                  className="mt-1.5 text-lg font-medium text-white"
+                >
+                  Send Follow on Instagram Email
+                </h2>
+                <p className="mt-1 text-xs leading-relaxed text-[#AAA4B7]">
+                  Invites recipients to follow{' '}
+                  <span className="text-white">@_collab_app</span> on Instagram for
+                  launch dates, previews, and pre-release updates.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => !bulkSending && setInstagramModalOpen(false)}
+                disabled={bulkSending}
+                aria-label="Close modal"
+                className="rounded-lg p-1.5 text-[#AAA4B7] hover:text-white disabled:opacity-40"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Recipient Mode Switcher */}
+            <div className="mt-5 grid grid-cols-2 gap-1.5 rounded-xl border border-white/[0.08] bg-[#080610] p-1">
+              <button
+                type="button"
+                disabled={bulkSending}
+                onClick={() => setInstagramMode('list')}
+                className={`rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
+                  instagramMode === 'list'
+                    ? 'bg-[#7928E8] text-white'
+                    : 'text-[#AAA4B7] hover:text-white'
+                }`}
+              >
+                Current List ({filteredRecords.length})
+              </button>
+              <button
+                type="button"
+                disabled={bulkSending}
+                onClick={() => setInstagramMode('custom')}
+                className={`rounded-lg px-3 py-2 text-xs font-medium transition-colors ${
+                  instagramMode === 'custom'
+                    ? 'bg-[#7928E8] text-white'
+                    : 'text-[#AAA4B7] hover:text-white'
+                }`}
+              >
+                Single Email
+              </button>
+            </div>
+
+            {instagramMode === 'list' ? (
+              <div className="mt-5 rounded-xl border border-white/[0.08] bg-[#080610] p-4">
+                <p className="text-xs text-[#AAA4B7] leading-relaxed">
+                  {filteredRecords.length > 0 ? (
+                    <>
+                      Ready to send the Instagram updates HTML email to{' '}
+                      <span className="font-medium text-white tabular-nums">
+                        {filteredRecords.length}
+                      </span>{' '}
+                      recipient(s) matching your current inbox filter (
+                      <span className="text-white">{roleFilter}</span>
+                      {searchQuery.trim() ? `, search "${searchQuery.trim()}"` : ''}).
+                    </>
+                  ) : (
+                    'No registrations match your current filter. Switch to Single Email to send to any address directly.'
+                  )}
+                </p>
+              </div>
+            ) : (
+              <div className="mt-5 space-y-3.5">
+                <div>
+                  <label
+                    htmlFor="admin-ig-email"
+                    className="block text-[11px] font-medium uppercase tracking-[0.14em] text-[#AAA4B7]"
+                  >
+                    Recipient Email
+                  </label>
+                  <input
+                    id="admin-ig-email"
+                    type="email"
+                    value={customEmail}
+                    onChange={(e) => setCustomEmail(e.target.value)}
+                    disabled={bulkSending}
+                    placeholder="person@example.com"
+                    className="mt-1.5 w-full rounded-xl border border-white/[0.1] bg-[#080610] px-3.5 py-2.5 text-sm text-white placeholder:text-[#AAA4B7]/45 focus:border-[#A348F5] focus:outline-none"
+                  />
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div>
+                    <label
+                      htmlFor="admin-ig-name"
+                      className="block text-[11px] font-medium uppercase tracking-[0.14em] text-[#AAA4B7]"
+                    >
+                      Name (Optional)
+                    </label>
+                    <input
+                      id="admin-ig-name"
+                      type="text"
+                      value={customName}
+                      onChange={(e) => setCustomName(e.target.value)}
+                      disabled={bulkSending}
+                      placeholder="Maya"
+                      className="mt-1.5 w-full rounded-xl border border-white/[0.1] bg-[#080610] px-3.5 py-2.5 text-sm text-white placeholder:text-[#AAA4B7]/45 focus:border-[#A348F5] focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label
+                      htmlFor="admin-ig-role"
+                      className="block text-[11px] font-medium uppercase tracking-[0.14em] text-[#AAA4B7]"
+                    >
+                      Account Track
+                    </label>
+                    <select
+                      id="admin-ig-role"
+                      value={customRole}
+                      onChange={(e) => setCustomRole(e.target.value as AccountRole)}
+                      disabled={bulkSending}
+                      className="mt-1.5 w-full rounded-xl border border-white/[0.1] bg-[#080610] px-3.5 py-2.5 text-sm text-white focus:border-[#A348F5] focus:outline-none"
+                    >
+                      <option value="Creator" className="bg-[#080610]">
+                        Creator
+                      </option>
+                      <option value="Brand" className="bg-[#080610]">
+                        Brand
+                      </option>
+                    </select>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {bulkProgress && (
+              <div className="mt-4 rounded-xl border border-[#A348F5]/30 bg-[#7928E8]/10 px-4 py-3 text-xs text-white/90">
+                <div className="flex items-center justify-between">
+                  <span>
+                    {bulkSending ? 'Sending emails…' : 'Batch complete'}
+                  </span>
+                  <span className="font-mono tabular-nums">
+                    {bulkProgress.sent + bulkProgress.failed} / {bulkProgress.total}
+                  </span>
+                </div>
+                <p className="mt-1 text-[11px] text-[#AAA4B7]">
+                  Sent: {bulkProgress.sent} · Failed: {bulkProgress.failed}
+                </p>
+              </div>
+            )}
+
+            <div className="mt-6 flex flex-wrap items-center justify-between gap-3">
+              <button
+                type="button"
+                disabled={bulkSending}
+                onClick={() => {
+                  setInstagramModalOpen(false);
+                  setPreviewTemplate('instagram');
+                  setPreviewEmailOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 text-xs text-[#AAA4B7] transition-colors hover:text-white disabled:opacity-40"
+              >
+                <Eye className="w-3.5 h-3.5 text-[#C34CFF]" strokeWidth={1.7} />
+                <span>Preview HTML template</span>
+              </button>
+
+              <div className="flex items-center gap-2.5">
+                <button
+                  type="button"
+                  disabled={bulkSending}
+                  onClick={() => setInstagramModalOpen(false)}
+                  className="rounded-lg border border-white/[0.12] px-4 py-2 text-xs font-medium text-[#AAA4B7] transition-colors hover:text-white disabled:opacity-40"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={
+                    bulkSending ||
+                    (instagramMode === 'list' && filteredRecords.length === 0) ||
+                    (instagramMode === 'custom' && !customEmail.trim())
+                  }
+                  onClick={handleSendInstagramCampaign}
+                  className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-[#7928E8] via-[#A348F5] to-[#C34CFF] px-4 py-2 text-xs font-medium text-white transition-all hover:brightness-110 disabled:opacity-45 disabled:cursor-not-allowed"
+                >
+                  {bulkSending ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>Sending…</span>
+                    </>
+                  ) : (
+                    <>
+                      <Instagram className="w-3.5 h-3.5" strokeWidth={1.8} />
+                      <span>
+                        {instagramMode === 'list'
+                          ? `Send to ${filteredRecords.length} Recipient${filteredRecords.length === 1 ? '' : 's'}`
+                          : 'Send Email'}
+                      </span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       {/* Sandboxed HTML Email Template Preview Modal */}
       {previewEmailOpen && (
         <div
@@ -825,36 +1188,74 @@ export function AdminInboxPage() {
           className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 sm:p-6 backdrop-blur-sm"
         >
           <div className="flex flex-col w-full max-w-2xl max-h-[90vh] overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0D0818] shadow-2xl">
-            <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/[0.08] px-5 py-4">
               <div>
                 <h2 id="preview-email-title" className="text-sm font-medium text-white">
-                  Pre-Release Welcome HTML Email Preview
+                  {previewTemplate === 'instagram'
+                    ? 'Follow on Instagram HTML Email Preview'
+                    : 'Pre-Release Welcome HTML Email Preview'}
                 </h2>
                 <p className="mt-0.5 text-xs text-[#AAA4B7]">
-                  Subject: Welcome to COLLAB — You have been selected for pre-release
+                  Subject:{' '}
+                  {previewTemplate === 'instagram'
+                    ? 'Follow COLLAB on Instagram for live pre-release updates'
+                    : 'Welcome to COLLAB — You have been selected for pre-release'}
                 </p>
               </div>
-              <button
-                type="button"
-                onClick={() => setPreviewEmailOpen(false)}
-                aria-label="Close preview"
-                className="rounded-lg p-1.5 text-[#AAA4B7] hover:text-white"
-              >
-                <X className="w-4 h-4" />
-              </button>
+              <div className="flex items-center gap-2 self-end sm:self-auto">
+                <div className="inline-flex items-center gap-1 rounded-lg border border-white/[0.08] bg-[#080610] p-0.5">
+                  <button
+                    type="button"
+                    onClick={() => setPreviewTemplate('welcome')}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                      previewTemplate === 'welcome'
+                        ? 'bg-[#7928E8] text-white'
+                        : 'text-[#AAA4B7] hover:text-white'
+                    }`}
+                  >
+                    Welcome
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setPreviewTemplate('instagram')}
+                    className={`rounded-md px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                      previewTemplate === 'instagram'
+                        ? 'bg-[#7928E8] text-white'
+                        : 'text-[#AAA4B7] hover:text-white'
+                    }`}
+                  >
+                    Instagram
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setPreviewEmailOpen(false)}
+                  aria-label="Close preview"
+                  className="rounded-lg p-1.5 text-[#AAA4B7] hover:text-white"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
             </div>
             <div className="flex-1 bg-[#080610]">
               <iframe
-                title="COLLAB Welcome Email HTML Preview"
+                title={
+                  previewTemplate === 'instagram'
+                    ? 'COLLAB Instagram Updates Email HTML Preview'
+                    : 'COLLAB Welcome Email HTML Preview'
+                }
                 sandbox=""
                 srcDoc={
-                  buildWelcomeEmail(
+                  buildEmailByTemplate(
+                    previewTemplate,
                     {
                       email: 'creator@example.com',
                       name: 'Maya',
                       role: 'Creator',
                     },
-                    typeof window !== 'undefined' ? window.location.origin : 'https://collab.in'
+                    typeof window !== 'undefined'
+                      ? window.location.origin
+                      : 'https://collabapp.in'
                   ).html
                 }
                 className="w-full h-[640px] border-0 bg-[#080610]"

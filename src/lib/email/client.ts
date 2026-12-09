@@ -1,25 +1,36 @@
-import { WelcomeEmailPayload } from './welcomeTemplate';
+import { EmailTemplateId, WelcomeEmailPayload } from './welcomeTemplate';
 
 export interface WelcomeEmailResponse {
   sent: boolean;
   configured: boolean;
   provider?: 'resend' | 'smtp';
+  template?: EmailTemplateId;
   message: string;
 }
 
 export async function triggerWelcomeEmail(
-  payload: WelcomeEmailPayload & { allowResend?: boolean }
+  payload: WelcomeEmailPayload & {
+    allowResend?: boolean;
+    template?: EmailTemplateId;
+    idToken?: string;
+  }
 ): Promise<WelcomeEmailResponse> {
   try {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+    };
+    if (payload.idToken) {
+      headers.Authorization = `Bearer ${payload.idToken}`;
+    }
+
     const response = await fetch('/api/send-welcome-email', {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-      },
+      headers,
       body: JSON.stringify({
         email: payload.email,
         name: payload.name ?? '',
         role: payload.role,
+        template: payload.template ?? 'welcome',
         allowResend: Boolean(payload.allowResend),
       }),
     });
@@ -49,7 +60,7 @@ export async function triggerWelcomeEmail(
     return {
       sent: false,
       configured: true,
-      message: 'Unable to confirm welcome email delivery.',
+      message: 'Unable to confirm email delivery.',
     };
   } catch {
     return {
