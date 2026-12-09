@@ -10,6 +10,7 @@ import {
   earlyAccessRepository,
   isValidEmail,
 } from '../lib/earlyAccess';
+import { triggerWelcomeEmail } from '../lib/email/client';
 import { useRouter } from '../lib/router';
 
 export function EarlyAccessPage() {
@@ -26,6 +27,7 @@ export function EarlyAccessPage() {
   const [submitting, setSubmitting] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [submittedRecord, setSubmittedRecord] = useState<EarlyAccessRecord | null>(null);
+  const [welcomeEmailSent, setWelcomeEmailSent] = useState(false);
 
   useEffect(() => {
     const param = searchParams.get('role');
@@ -37,6 +39,7 @@ export function EarlyAccessPage() {
   const handleSubmit = async (e: React.FormEvent<HTMLFormElement>) => {
     e.preventDefault();
     setErrorMessage(null);
+    setWelcomeEmailSent(false);
 
     const trimmedEmail = email.trim();
     if (!trimmedEmail) {
@@ -56,12 +59,20 @@ export function EarlyAccessPage() {
     setSubmitting(true);
 
     try {
-      await new Promise((resolve) => window.setTimeout(resolve, 260));
       const record = await earlyAccessRepository.register({
         name,
         email: trimmedEmail,
         role,
       });
+
+      // Automatically dispatch the HTML pre-release welcome email (non-blocking if mail provider isn't configured yet)
+      const emailResult = await triggerWelcomeEmail({
+        email: record.email,
+        name: record.name,
+        role: record.role,
+      });
+
+      setWelcomeEmailSent(emailResult.sent);
       setSubmittedRecord(record);
       setName('');
       setEmail('');
@@ -119,14 +130,16 @@ export function EarlyAccessPage() {
                   <CheckCircle2 className="w-6 h-6" strokeWidth={1.6} />
                 </div>
                 <h2 className="mt-5 text-xl font-medium text-white">
-                  You are on the early access list.
+                  Welcome to COLLAB — you have been selected for pre-release.
                 </h2>
                 <p className="mt-2.5 text-sm leading-relaxed text-[#AAA4B7]">
                   Registered <span className="text-white">{submittedRecord.email}</span>{' '}
                   as <span className="text-white">{submittedRecord.role}</span>.
                 </p>
                 <p className="mt-4 text-xs leading-relaxed text-[#AAA4B7]/75">
-                  We will reach out directly as invitations open.
+                  {welcomeEmailSent
+                    ? `A pre-release welcome email has been sent to ${submittedRecord.email}.`
+                    : 'We will reach out directly as pre-release invitations open.'}
                 </p>
                 <div className="mt-7 flex flex-wrap items-center justify-center gap-3">
                   <button

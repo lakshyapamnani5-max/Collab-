@@ -5,10 +5,13 @@ import {
   ArrowDownUp,
   ArrowLeft,
   Download,
+  Eye,
   Loader2,
   Lock,
   LogOut,
+  Mail,
   Search,
+  Send,
   ShieldAlert,
   Trash2,
   X,
@@ -23,6 +26,8 @@ import {
   earlyAccessRepository,
   serializeRecordsToCsv,
 } from '../lib/earlyAccess';
+import { triggerWelcomeEmail } from '../lib/email/client';
+import { buildWelcomeEmail, buildWelcomeMailtoHref } from '../lib/email/welcomeTemplate';
 import {
   firebaseAuth,
   googleAuthProvider,
@@ -86,6 +91,8 @@ export function AdminInboxPage() {
   const [sortOrder, setSortOrder] = useState<SortOrder>('newest');
 
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
+  const [previewEmailOpen, setPreviewEmailOpen] = useState(false);
+  const [sendingEmailId, setSendingEmailId] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
 
   const authorized = isAuthorizedAdmin(user);
@@ -149,13 +156,16 @@ export function AdminInboxPage() {
   }, [authReady, authorized]);
 
   useEffect(() => {
-    if (!confirmClearOpen) return;
+    if (!confirmClearOpen && !previewEmailOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setConfirmClearOpen(false);
+      if (e.key === 'Escape') {
+        setConfirmClearOpen(false);
+        setPreviewEmailOpen(false);
+      }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [confirmClearOpen]);
+  }, [confirmClearOpen, previewEmailOpen]);
 
   const handleGoogleSignIn = useCallback(async () => {
     setAuthError(null);
@@ -257,6 +267,27 @@ export function AdminInboxPage() {
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to clear registrations.');
       setConfirmClearOpen(false);
+    }
+  };
+
+  const handleResendWelcomeEmail = async (record: EarlyAccessRecord) => {
+    setError(null);
+    setActionNotice(null);
+    setSendingEmailId(record.id);
+    try {
+      const result = await triggerWelcomeEmail({
+        email: record.email,
+        name: record.name,
+        role: record.role,
+        allowResend: true,
+      });
+      if (result.sent) {
+        setActionNotice(`Welcome HTML email sent to ${record.email}.`);
+      } else {
+        setError(result.message);
+      }
+    } finally {
+      setSendingEmailId(null);
     }
   };
 
@@ -477,6 +508,14 @@ export function AdminInboxPage() {
             <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
+                onClick={() => setPreviewEmailOpen(true)}
+                className="inline-flex items-center gap-2 rounded-lg border border-white/[0.1] bg-[#0D0818] px-3.5 py-2 text-xs font-medium text-[#AAA4B7] transition-colors hover:border-[#A348F5]/60 hover:text-white whitespace-nowrap"
+              >
+                <Eye className="w-3.5 h-3.5 text-[#A348F5]" strokeWidth={1.7} />
+                <span>Preview HTML Mail</span>
+              </button>
+              <button
+                type="button"
                 onClick={handleExportCsv}
                 disabled={filteredRecords.length === 0}
                 className="inline-flex items-center gap-2 rounded-lg border border-white/[0.1] bg-[#0D0818] px-3.5 py-2 text-xs font-medium text-white transition-colors hover:border-[#A348F5]/60 disabled:opacity-40 disabled:cursor-not-allowed whitespace-nowrap"
@@ -693,14 +732,42 @@ export function AdminInboxPage() {
                           </select>
                         </td>
                         <td className="py-4 px-5 text-right whitespace-nowrap">
-                          <button
-                            type="button"
-                            onClick={() => handleDelete(record.id)}
-                            aria-label={`Delete registration for ${record.email}`}
-                            className="inline-flex items-center justify-center rounded-lg p-2 text-[#AAA4B7] transition-colors hover:bg-rose-500/15 hover:text-rose-300"
-                          >
-                            <Trash2 className="w-4 h-4" strokeWidth={1.6} />
-                          </button>
+                          <div className="inline-flex items-center justify-end gap-1">
+                            <button
+                              type="button"
+                              onClick={() => handleResendWelcomeEmail(record)}
+                              disabled={sendingEmailId === record.id}
+                              title="Send HTML pre-release welcome email"
+                              aria-label={`Send welcome email to ${record.email}`}
+                              className="inline-flex items-center justify-center rounded-lg p-2 text-[#AAA4B7] transition-colors hover:bg-[#7928E8]/20 hover:text-white disabled:opacity-50"
+                            >
+                              {sendingEmailId === record.id ? (
+                                <Loader2 className="w-4 h-4 animate-spin text-[#A348F5]" />
+                              ) : (
+                                <Send className="w-4 h-4" strokeWidth={1.6} />
+                              )}
+                            </button>
+                            <a
+                              href={buildWelcomeMailtoHref({
+                                email: record.email,
+                                name: record.name,
+                                role: record.role,
+                              })}
+                              title="Open in default mail app (mailto)"
+                              aria-label={`Open mail app for ${record.email}`}
+                              className="inline-flex items-center justify-center rounded-lg p-2 text-[#AAA4B7] transition-colors hover:bg-white/[0.06] hover:text-white"
+                            >
+                              <Mail className="w-4 h-4" strokeWidth={1.6} />
+                            </a>
+                            <button
+                              type="button"
+                              onClick={() => handleDelete(record.id)}
+                              aria-label={`Delete registration for ${record.email}`}
+                              className="inline-flex items-center justify-center rounded-lg p-2 text-[#AAA4B7] transition-colors hover:bg-rose-500/15 hover:text-rose-300"
+                            >
+                              <Trash2 className="w-4 h-4" strokeWidth={1.6} />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}
@@ -745,6 +812,53 @@ export function AdminInboxPage() {
               >
                 Clear All Registrations
               </button>
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Sandboxed HTML Email Template Preview Modal */}
+      {previewEmailOpen && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="preview-email-title"
+          className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-4 sm:p-6 backdrop-blur-sm"
+        >
+          <div className="flex flex-col w-full max-w-2xl max-h-[90vh] overflow-hidden rounded-2xl border border-white/[0.1] bg-[#0D0818] shadow-2xl">
+            <div className="flex items-center justify-between border-b border-white/[0.08] px-5 py-4">
+              <div>
+                <h2 id="preview-email-title" className="text-sm font-medium text-white">
+                  Pre-Release Welcome HTML Email Preview
+                </h2>
+                <p className="mt-0.5 text-xs text-[#AAA4B7]">
+                  Subject: Welcome to COLLAB — You have been selected for pre-release
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setPreviewEmailOpen(false)}
+                aria-label="Close preview"
+                className="rounded-lg p-1.5 text-[#AAA4B7] hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <div className="flex-1 bg-[#080610]">
+              <iframe
+                title="COLLAB Welcome Email HTML Preview"
+                sandbox=""
+                srcDoc={
+                  buildWelcomeEmail(
+                    {
+                      email: 'creator@example.com',
+                      name: 'Maya',
+                      role: 'Creator',
+                    },
+                    typeof window !== 'undefined' ? window.location.origin : 'https://collab.in'
+                  ).html
+                }
+                className="w-full h-[640px] border-0 bg-[#080610]"
+              />
             </div>
           </div>
         </div>
