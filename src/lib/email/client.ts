@@ -1,4 +1,8 @@
-import { EmailTemplateId, WelcomeEmailPayload } from './welcomeTemplate';
+import {
+  CustomEmailDraft,
+  EmailTemplateId,
+  WelcomeEmailPayload,
+} from './welcomeTemplate';
 
 export interface WelcomeEmailResponse {
   sent: boolean;
@@ -13,6 +17,7 @@ export async function triggerWelcomeEmail(
     allowResend?: boolean;
     template?: EmailTemplateId;
     idToken?: string;
+    custom?: CustomEmailDraft;
   }
 ): Promise<WelcomeEmailResponse> {
   try {
@@ -32,6 +37,9 @@ export async function triggerWelcomeEmail(
         role: payload.role,
         template: payload.template ?? 'welcome',
         allowResend: Boolean(payload.allowResend),
+        ...(payload.template === 'custom' && payload.custom
+          ? { custom: payload.custom }
+          : {}),
       }),
     });
 

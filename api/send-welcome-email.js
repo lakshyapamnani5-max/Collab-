@@ -334,10 +334,248 @@ function buildInstagramHtmlAndText(name, role, siteOrigin) {
   return { subject, html, text };
 }
 
+function sanitizeSingleLine(value, maxLength) {
+  return String(value ?? '').replace(/[\r\n]+/g, ' ').trim().slice(0, maxLength);
+}
+
+function sanitizeCtaUrl(rawUrl) {
+  const trimmed = String(rawUrl ?? '').replace(/[\r\n]/g, '').trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (
+      parsed.protocol === 'https:' ||
+      parsed.protocol === 'http:' ||
+      parsed.protocol === 'mailto:'
+    ) {
+      return parsed.toString();
+    }
+  } catch {
+    return '';
+  }
+  return '';
+}
+
+function interpolateTokens(text, name, role) {
+  const cleanName = sanitizeSingleLine(name, 120);
+  let output = String(text ?? '');
+  if (cleanName) {
+    output = output.replace(/\{\{\s*name\s*\}\}/gi, cleanName);
+  } else {
+    output = output
+      .replace(/,\s*\{\{\s*name\s*\}\}/gi, '')
+      .replace(/\{\{\s*name\s*\}\}/gi, 'there');
+  }
+  output = output.replace(/\{\{\s*role\s*\}\}/gi, role);
+  return output;
+}
+
+function buildCustomHtmlAndText(custom, name, role, siteOrigin) {
+  const draft = custom && typeof custom === 'object' ? custom : {};
+  const subject = sanitizeSingleLine(
+    interpolateTokens(draft.subject || '', name, role),
+    160
+  );
+  const eyebrow = sanitizeSingleLine(
+    interpolateTokens(draft.eyebrow || '', name, role),
+    60
+  );
+  const heading = sanitizeSingleLine(
+    interpolateTokens(draft.heading || '', name, role),
+    160
+  );
+  const lead = sanitizeSingleLine(
+    interpolateTokens(draft.lead || '', name, role),
+    240
+  );
+  const bodyRaw = interpolateTokens(draft.body || '', name, role)
+    .replace(/\r\n/g, '\n')
+    .slice(0, 4000);
+  const paragraphs = bodyRaw
+    .split(/\n{2,}/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  const closingNote = interpolateTokens(draft.closingNote || '', name, role)
+    .replace(/\r\n/g, '\n')
+    .trim()
+    .slice(0, 600);
+
+  const validDetails =
+    draft.showDetails && Array.isArray(draft.details)
+      ? draft.details
+          .slice(0, 4)
+          .map((row) => ({
+            label: sanitizeSingleLine(interpolateTokens(row?.label || '', name, role), 60),
+            value: sanitizeSingleLine(interpolateTokens(row?.value || '', name, role), 120),
+          }))
+          .filter((row) => row.label && row.value)
+      : [];
+
+  const safeCtaUrl = draft.showCta ? sanitizeCtaUrl(draft.ctaUrl || '') : '';
+  const safeCtaLabel = draft.showCta
+    ? sanitizeSingleLine(interpolateTokens(draft.ctaLabel || '', name, role), 60)
+    : '';
+
+  if (!subject || !heading || (paragraphs.length === 0 && !lead)) {
+    return null;
+  }
+
+  const cleanOrigin = String(siteOrigin || 'https://collabapp.in').replace(/\/+$/, '');
+  const logoUrl = `${cleanOrigin}/assets/aistudio/file_00000000e91c8208929df1fe883a92bd_8beebca2.png`;
+
+  const eyebrowHtml = eyebrow
+    ? `<p style="margin:0 0 12px 0;font-size:11px;font-weight:600;letter-spacing:0.24em;text-transform:uppercase;color:#A348F5;">${escapeHtml(
+        eyebrow
+      )}</p>`
+    : '';
+
+  const leadHtml = lead
+    ? `<p style="margin:0 0 16px 0;font-size:16px;line-height:1.65;color:#ffffff;">${escapeHtml(
+        lead
+      )}</p>`
+    : '';
+
+  const bodyHtml = paragraphs
+    .map((paragraph, idx) => {
+      const marginBottom =
+        idx === paragraphs.length - 1
+          ? validDetails.length > 0 || closingNote || (safeCtaUrl && safeCtaLabel)
+            ? '24px'
+            : '0'
+          : '14px';
+      const escaped = escapeHtml(paragraph).replace(/\n/g, '<br />');
+      return `<p style="margin:0 0 ${marginBottom} 0;font-size:14px;line-height:1.7;color:#AAA4B7;">${escaped}</p>`;
+    })
+    .join('\n                ');
+
+  const detailsHtml =
+    validDetails.length > 0
+      ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background-color:#080610;border:1px solid #1E1630;border-radius:12px;margin-bottom:28px;">
+                  <tr>
+                    <td style="padding:16px 20px;">
+                      <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
+                        ${validDetails
+                          .map((row, index) => {
+                            const isFirst = index === 0;
+                            const isLast = index === validDetails.length - 1;
+                            const borderTop = isFirst ? '' : 'border-top:1px solid #1A132A;';
+                            const padTop = isFirst ? '' : 'padding-top:8px;';
+                            const padBottom = isLast ? '' : 'padding-bottom:8px;';
+                            const valueColor = isFirst ? '#C34CFF' : '#ffffff';
+                            return `<tr>
+                          <td style="font-size:11px;letter-spacing:0.14em;text-transform:uppercase;color:#AAA4B7;${padTop}${padBottom}${borderTop}">${escapeHtml(
+                              row.label
+                            )}</td>
+                          <td align="right" style="font-size:13px;font-weight:500;color:${valueColor};${padTop}${padBottom}${borderTop}">${escapeHtml(
+                              row.value
+                            )}</td>
+                        </tr>`;
+                          })
+                          .join('\n                        ')}
+                      </table>
+                    </td>
+                  </tr>
+                </table>`
+      : '';
+
+  const closingHtml = closingNote
+    ? `<p style="margin:0 0 ${safeCtaUrl && safeCtaLabel ? '28px' : '0'} 0;font-size:14px;line-height:1.7;color:#AAA4B7;">${escapeHtml(
+        closingNote
+      ).replace(/\n/g, '<br />')}</p>`
+    : '';
+
+  const ctaHtml =
+    safeCtaUrl && safeCtaLabel
+      ? `<table role="presentation" cellpadding="0" cellspacing="0" border="0">
+                  <tr>
+                    <td align="center" style="border-radius:999px;background:linear-gradient(90deg,#7928E8 0%,#A348F5 55%,#C34CFF 100%);">
+                      <a href="${escapeHtml(
+                        safeCtaUrl
+                      )}" target="_blank" rel="noreferrer" style="display:inline-block;padding:13px 28px;font-size:13px;font-weight:500;color:#ffffff;text-decoration:none;letter-spacing:0.02em;">
+                        ${escapeHtml(safeCtaLabel)} &rarr;
+                      </a>
+                    </td>
+                  </tr>
+                </table>`
+      : '';
+
+  const html = `<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="supported-color-schemes" content="dark" />
+    <title>${escapeHtml(subject)}</title>
+  </head>
+  <body style="margin:0;padding:0;background-color:#080610;color:#ffffff;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;-webkit-font-smoothing:antialiased;">
+    <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="background-color:#080610;padding:40px 16px;">
+      <tr>
+        <td align="center">
+          <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%" style="max-width:560px;background-color:#0D0818;border:1px solid #221A34;border-radius:20px;overflow:hidden;">
+            <tr>
+              <td style="height:3px;background:linear-gradient(90deg,#7928E8 0%,#A348F5 55%,#C34CFF 100%);font-size:0;line-height:0;">&nbsp;</td>
+            </tr>
+            <tr>
+              <td align="center" style="padding:40px 36px 24px 36px;">
+                <img src="${escapeHtml(logoUrl)}" alt="COLLAB" width="76" height="69" style="display:block;border:0;outline:none;text-decoration:none;margin:0 auto 14px auto;" />
+                <div style="font-size:15px;font-weight:600;letter-spacing:0.28em;color:#ffffff;padding-left:0.28em;">COLLAB</div>
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:8px 36px 32px 36px;">
+                ${eyebrowHtml}
+                <h1 style="margin:0 0 18px 0;font-size:28px;line-height:1.22;font-weight:500;letter-spacing:-0.02em;color:#ffffff;">
+                  ${escapeHtml(heading)}
+                </h1>
+                ${leadHtml}
+                ${bodyHtml}
+                ${detailsHtml}
+                ${closingHtml}
+                ${ctaHtml}
+              </td>
+            </tr>
+            <tr>
+              <td style="padding:22px 36px 28px 36px;border-top:1px solid #1E1630;">
+                <p style="margin:0 0 6px 0;font-size:13px;color:#ffffff;font-weight:500;">
+                  Create together. <span style="color:#A348F5;">Grow together.</span>
+                </p>
+                <p style="margin:0;font-size:12px;line-height:1.6;color:#7C768C;">
+                  COLLAB &middot; <a href="mailto:hello@collab.in" style="color:#AAA4B7;text-decoration:none;">hello@collab.in</a> &middot; <a href="https://instagram.com/_collab_app" style="color:#AAA4B7;text-decoration:none;">@_collab_app</a>
+                </p>
+              </td>
+            </tr>
+          </table>
+        </td>
+      </tr>
+    </table>
+  </body>
+</html>`;
+
+  const textParts = [heading];
+  if (lead) textParts.push('', lead);
+  if (paragraphs.length > 0) textParts.push('', paragraphs.join('\n\n'));
+  if (validDetails.length > 0) {
+    textParts.push('', ...validDetails.map((row) => `${row.label}: ${row.value}`));
+  }
+  if (closingNote) textParts.push('', closingNote);
+  if (safeCtaUrl && safeCtaLabel) {
+    textParts.push('', `${safeCtaLabel}: ${safeCtaUrl}`);
+  }
+  textParts.push(
+    '',
+    'Create together. Grow together.',
+    'COLLAB · hello@collab.in · https://instagram.com/_collab_app'
+  );
+
+  return { subject, html, text: textParts.join('\n') };
+}
+
 async function readRawBody(req) {
   const chunks = [];
   let totalBytes = 0;
-  const maxBytes = 16 * 1024;
+  const maxBytes = 32 * 1024;
   for await (const chunk of req) {
     const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     totalBytes += buf.length;
@@ -395,7 +633,7 @@ export default async function handler(req, res) {
         ok: true,
         configured: Boolean(provider),
         provider,
-        templates: ['welcome', 'instagram'],
+        templates: ['welcome', 'instagram', 'custom'],
       });
       return;
     }
@@ -424,18 +662,23 @@ export default async function handler(req, res) {
         ? body.name.replace(/[\r\n]+/g, ' ').trim().slice(0, 120)
         : '';
     const role = body.role === 'Brand' ? 'Brand' : 'Creator';
-    const template = body.template === 'instagram' ? 'instagram' : 'welcome';
+    const template =
+      body.template === 'instagram'
+        ? 'instagram'
+        : body.template === 'custom'
+          ? 'custom'
+          : 'welcome';
     const allowResend = Boolean(body.allowResend);
 
     const adminCheck = await verifyAuthorizedAdmin(req);
 
-    // Admin-only Instagram updates template requires verified allowlisted Firebase admin token
-    if (template === 'instagram' && !adminCheck.authorized) {
+    // Admin-only templates require verified allowlisted Firebase admin token
+    if ((template === 'instagram' || template === 'custom') && !adminCheck.authorized) {
       sendJson(res, 403, {
         sent: false,
         configured: true,
         template,
-        message: 'Only signed-in COLLAB admins can send the Instagram updates email.',
+        message: 'Only signed-in COLLAB admins can send this email template.',
       });
       return;
     }
@@ -491,13 +734,33 @@ export default async function handler(req, res) {
       ? `${proto}://${host}`
       : cleanEnv(process.env.APP_URL) || 'https://collabapp.in';
     const replyTo = cleanEnv(process.env.EMAIL_REPLY_TO) || 'hello@collab.in';
-    const { subject, html, text } =
-      template === 'instagram'
-        ? buildInstagramHtmlAndText(name, role, siteOrigin)
-        : buildWelcomeHtmlAndText(name, role, siteOrigin);
+
+    let rendered;
+    if (template === 'custom') {
+      rendered = buildCustomHtmlAndText(body.custom, name, role, siteOrigin);
+      if (!rendered) {
+        sendJson(res, 400, {
+          sent: false,
+          configured: true,
+          template,
+          message: 'Please provide a subject, headline, and message body before sending.',
+        });
+        return;
+      }
+    } else if (template === 'instagram') {
+      rendered = buildInstagramHtmlAndText(name, role, siteOrigin);
+    } else {
+      rendered = buildWelcomeHtmlAndText(name, role, siteOrigin);
+    }
+
+    const { subject, html, text } = rendered;
 
     const templateLabel =
-      template === 'instagram' ? 'Instagram follow updates email' : 'Welcome pre-release email';
+      template === 'custom'
+        ? 'Custom HTML email'
+        : template === 'instagram'
+          ? 'Instagram follow updates email'
+          : 'Welcome pre-release email';
 
     // Provider 1: Resend (uses native fetch — zero external packages needed)
     if (resendApiKey) {

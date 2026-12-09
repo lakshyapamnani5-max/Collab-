@@ -11,12 +11,14 @@ import {
   Lock,
   LogOut,
   Mail,
+  PenLine,
   Search,
   Send,
   ShieldAlert,
   Trash2,
   X,
 } from 'lucide-react';
+import { AdminEmailBuilderModal } from '../components/AdminEmailBuilderModal';
 import { CollabLogoMark } from '../components/CollabLogoMark';
 import { SITE_CONFIG } from '../config/site';
 import {
@@ -98,6 +100,12 @@ export function AdminInboxPage() {
   const [confirmClearOpen, setConfirmClearOpen] = useState(false);
   const [previewEmailOpen, setPreviewEmailOpen] = useState(false);
   const [previewTemplate, setPreviewTemplate] = useState<EmailTemplateId>('welcome');
+  const [emailBuilderOpen, setEmailBuilderOpen] = useState(false);
+  const [builderRecipient, setBuilderRecipient] = useState<{
+    email: string;
+    name: string;
+    role: AccountRole;
+  } | null>(null);
   const [instagramModalOpen, setInstagramModalOpen] = useState(false);
   const [instagramMode, setInstagramMode] = useState<'list' | 'custom'>('list');
   const [customEmail, setCustomEmail] = useState('');
@@ -627,8 +635,19 @@ export function AdminInboxPage() {
             <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
+                onClick={() => {
+                  setBuilderRecipient(null);
+                  setEmailBuilderOpen(true);
+                }}
+                className="inline-flex items-center gap-2 rounded-lg bg-gradient-to-r from-[#7928E8] via-[#A348F5] to-[#C34CFF] px-3.5 py-2 text-xs font-medium text-white transition-all hover:brightness-110 whitespace-nowrap"
+              >
+                <PenLine className="w-3.5 h-3.5" strokeWidth={1.8} />
+                <span>Email Builder</span>
+              </button>
+              <button
+                type="button"
                 onClick={handleOpenInstagramModal}
-                className="inline-flex items-center gap-2 rounded-lg border border-[#C34CFF]/40 bg-gradient-to-r from-[#7928E8]/25 to-[#C34CFF]/20 px-3.5 py-2 text-xs font-medium text-white transition-all hover:border-[#C34CFF]/75 hover:brightness-110 whitespace-nowrap"
+                className="inline-flex items-center gap-2 rounded-lg border border-[#C34CFF]/40 bg-[#7928E8]/15 px-3.5 py-2 text-xs font-medium text-white transition-all hover:border-[#C34CFF]/75 hover:bg-[#7928E8]/25 whitespace-nowrap"
               >
                 <Instagram className="w-3.5 h-3.5 text-[#C34CFF]" strokeWidth={1.8} />
                 <span>Send Instagram Mail</span>
@@ -891,6 +910,22 @@ export function AdminInboxPage() {
                               ) : (
                                 <Instagram className="w-4 h-4" strokeWidth={1.6} />
                               )}
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setBuilderRecipient({
+                                  email: record.email,
+                                  name: record.name,
+                                  role: record.role,
+                                });
+                                setEmailBuilderOpen(true);
+                              }}
+                              title="Compose custom HTML email in Email Builder"
+                              aria-label={`Compose custom email to ${record.email}`}
+                              className="inline-flex items-center justify-center rounded-lg p-2 text-[#AAA4B7] transition-colors hover:bg-[#A348F5]/20 hover:text-white"
+                            >
+                              <PenLine className="w-4 h-4" strokeWidth={1.6} />
                             </button>
                             <a
                               href={buildWelcomeMailtoHref({
@@ -1263,6 +1298,22 @@ export function AdminInboxPage() {
             </div>
           </div>
         </div>
+      )}
+      {/* COLLAB Custom HTML Email Builder Modal */}
+      {authorized && user && (
+        <AdminEmailBuilderModal
+          open={emailBuilderOpen}
+          onClose={() => setEmailBuilderOpen(false)}
+          user={user}
+          filteredRecords={filteredRecords}
+          roleFilterLabel={roleFilter}
+          searchQuery={searchQuery}
+          initialRecipient={builderRecipient}
+          onSentSuccess={(notice) => {
+            setError(null);
+            setActionNotice(notice);
+          }}
+        />
       )}
     </div>
   );
