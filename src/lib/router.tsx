@@ -11,7 +11,9 @@ export type AppRoute =
   | '/privacy'
   | '/terms';
 
-const KNOWN_ROUTES = new Set<AppRoute>([
+export type ResolvedRoute = AppRoute | '/404';
+
+const KNOWN_ROUTES = new Set<string>([
   '/',
   '/product',
   '/creators',
@@ -23,9 +25,9 @@ const KNOWN_ROUTES = new Set<AppRoute>([
   '/terms',
 ]);
 
-function normalizePathname(pathname: string): AppRoute {
-  const cleaned = (pathname.replace(/\/+$/, '') || '/') as AppRoute;
-  return KNOWN_ROUTES.has(cleaned) ? cleaned : '/';
+function resolvePathname(pathname: string): ResolvedRoute {
+  const cleaned = pathname.replace(/\/+$/, '') || '/';
+  return KNOWN_ROUTES.has(cleaned) ? (cleaned as AppRoute) : '/404';
 }
 
 function readSearchParams(): URLSearchParams {
@@ -34,20 +36,25 @@ function readSearchParams(): URLSearchParams {
 }
 
 interface RouterContextValue {
-  route: AppRoute;
+  route: ResolvedRoute;
+  pathname: string;
   searchParams: URLSearchParams;
   navigate: (to: AppRoute, options?: { query?: Record<string, string> }) => void;
 }
 
 const RouterContext = createContext<RouterContextValue>({
   route: '/',
+  pathname: '/',
   searchParams: new URLSearchParams(),
   navigate: () => {},
 });
 
 export function RouterProvider({ children }: { children: React.ReactNode }) {
-  const [route, setRoute] = useState<AppRoute>(() =>
-    typeof window !== 'undefined' ? normalizePathname(window.location.pathname) : '/'
+  const [pathname, setPathname] = useState<string>(() =>
+    typeof window !== 'undefined' ? window.location.pathname : '/'
+  );
+  const [route, setRoute] = useState<ResolvedRoute>(() =>
+    typeof window !== 'undefined' ? resolvePathname(window.location.pathname) : '/'
   );
   const [searchParams, setSearchParams] = useState<URLSearchParams>(() =>
     readSearchParams()
@@ -55,7 +62,8 @@ export function RouterProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const handlePopState = () => {
-      setRoute(normalizePathname(window.location.pathname));
+      setPathname(window.location.pathname);
+      setRoute(resolvePathname(window.location.pathname));
       setSearchParams(readSearchParams());
       window.scrollTo({ top: 0, behavior: 'auto' });
     };
@@ -78,6 +86,7 @@ export function RouterProvider({ children }: { children: React.ReactNode }) {
       if (window.location.pathname + window.location.search !== targetUrl) {
         window.history.pushState({}, '', targetUrl);
       }
+      setPathname(to);
       setRoute(to);
       setSearchParams(params);
       window.scrollTo({ top: 0, behavior: 'auto' });
@@ -86,7 +95,7 @@ export function RouterProvider({ children }: { children: React.ReactNode }) {
   );
 
   return (
-    <RouterContext.Provider value={{ route, searchParams, navigate }}>
+    <RouterContext.Provider value={{ route, pathname, searchParams, navigate }}>
       {children}
     </RouterContext.Provider>
   );

@@ -5,18 +5,19 @@
 
 import { useEffect } from 'react';
 import { MotionConfig } from 'motion/react';
-import { AppRoute, RouterProvider, useRouter } from './lib/router';
+import { ResolvedRoute, RouterProvider, useRouter } from './lib/router';
 import { AboutPage } from './pages/AboutPage';
 import { AdminInboxPage } from './pages/AdminInboxPage';
 import { BrandsPage } from './pages/BrandsPage';
 import { CreatorsPage } from './pages/CreatorsPage';
 import { EarlyAccessPage } from './pages/EarlyAccessPage';
 import { HomePage } from './pages/HomePage';
+import { NotFoundPage } from './pages/NotFoundPage';
 import { PrivacyPage } from './pages/PrivacyPage';
 import { ProductPage } from './pages/ProductPage';
 import { TermsPage } from './pages/TermsPage';
 
-const PAGE_TITLES: Record<AppRoute, string> = {
+const PAGE_TITLES: Record<ResolvedRoute, string> = {
   '/': 'COLLAB — Create together. Grow together.',
   '/product': 'Product — COLLAB',
   '/creators': 'For Creators — COLLAB',
@@ -26,6 +27,7 @@ const PAGE_TITLES: Record<AppRoute, string> = {
   '/admin': 'Admin Inbox — COLLAB',
   '/privacy': 'Privacy Policy — COLLAB',
   '/terms': 'Terms & Conditions — COLLAB',
+  '/404': '404 — Page Not Found — COLLAB',
 };
 
 function AppRoutes() {
@@ -36,6 +38,8 @@ function AppRoutes() {
   }, [route]);
 
   switch (route) {
+    case '/':
+      return <HomePage />;
     case '/product':
       return <ProductPage />;
     case '/creators':
@@ -53,7 +57,7 @@ function AppRoutes() {
     case '/terms':
       return <TermsPage />;
     default:
-      return <HomePage />;
+      return <NotFoundPage />;
   }
 }
 
