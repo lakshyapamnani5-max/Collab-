@@ -26,11 +26,18 @@ export async function triggerWelcomeEmail(
 
     const contentType = response.headers.get('content-type') || '';
     if (!contentType.includes('application/json')) {
+      const rawText = await response.text().catch(() => '');
+      const snippet = rawText
+        .replace(/<[^>]+>/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim()
+        .slice(0, 120);
       return {
         sent: false,
         configured: false,
-        message:
-          'The /api/send-welcome-email route was not reached (returned HTML instead of JSON). Redeploy your app with the updated vercel.json.',
+        message: `Email endpoint returned HTTP ${response.status} (${contentType || 'non-JSON'})${
+          snippet ? `: ${snippet}` : ''
+        }`,
       };
     }
 

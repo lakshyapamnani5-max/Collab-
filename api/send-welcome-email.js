@@ -1,25 +1,13 @@
-import type { IncomingMessage, ServerResponse } from 'http';
-import nodemailer from 'nodemailer';
-
-interface VercelRequest extends IncomingMessage {
-  body?: unknown;
-}
-
-interface VercelResponse extends ServerResponse {
-  status: (code: number) => VercelResponse;
-  json: (payload: unknown) => void;
-}
-
 const EMAIL_PATTERN = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
 const IP_WINDOW_MS = 10 * 60 * 1000;
 const MAX_REQUESTS_PER_IP = 8;
 const EMAIL_COOLDOWN_MS = 10 * 60 * 1000;
 
-const ipBuckets = new Map<string, number[]>();
-const recentRecipientSends = new Map<string, number>();
+const ipBuckets = new Map();
+const recentRecipientSends = new Map();
 
-function cleanEnv(raw: string | undefined): string {
-  if (!raw) return '';
+function cleanEnv(raw) {
+  if (!raw || typeof raw !== 'string') return '';
   let val = raw.replace(/[\r\n]/g, '').trim();
   if (
     (val.startsWith('"') && val.endsWith('"')) ||
@@ -30,8 +18,8 @@ function cleanEnv(raw: string | undefined): string {
   return val;
 }
 
-function escapeHtml(value: string): string {
-  return value
+function escapeHtml(value) {
+  return String(value)
     .replace(/&/g, '&amp;')
     .replace(/</g, '&lt;')
     .replace(/>/g, '&gt;')
@@ -39,11 +27,7 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
-function buildHtmlAndText(
-  name: string,
-  role: 'Creator' | 'Brand',
-  siteOrigin: string
-): { subject: string; html: string; text: string } {
+function buildHtmlAndText(name, role, siteOrigin) {
   const greetingName = name ? `, ${escapeHtml(name)}` : '';
   const plainGreetingName = name ? `, ${name}` : '';
   const roleLine =
@@ -52,7 +36,7 @@ function buildHtmlAndText(
       : 'As a Creator pre-release member, you will be among the first to build your COLLAB portfolio, get discovered by aligned brands, and receive direct collaboration opportunities.';
 
   const subject = 'Welcome to COLLAB — You have been selected for pre-release';
-  const cleanOrigin = siteOrigin.replace(/\/+$/, '');
+  const cleanOrigin = String(siteOrigin || 'https://collab.in').replace(/\/+$/, '');
   const logoUrl = `${cleanOrigin}/assets/aistudio/file_00000000e91c8208929df1fe883a92bd_8beebca2.png`;
 
   const html = `<!doctype html>
@@ -156,8 +140,8 @@ function buildHtmlAndText(
   return { subject, html, text };
 }
 
-async function readRawBody(req: IncomingMessage): Promise<string> {
-  const chunks: Buffer[] = [];
+async function readRawBody(req) {
+  const chunks = [];
   let totalBytes = 0;
   const maxBytes = 16 * 1024;
   for await (const chunk of req) {
@@ -169,14 +153,14 @@ async function readRawBody(req: IncomingMessage): Promise<string> {
   return Buffer.concat(chunks).toString('utf8');
 }
 
-async function parseBody(req: VercelRequest): Promise<Record<string, unknown>> {
+async function parseBody(req) {
   if (req.body && typeof req.body === 'object' && !Buffer.isBuffer(req.body)) {
-    return req.body as Record<string, unknown>;
+    return req.body;
   }
   if (typeof req.body === 'string' && req.body.trim()) {
     try {
       const parsed = JSON.parse(req.body);
-      return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+      return parsed && typeof parsed === 'object' ? parsed : {};
     } catch {
       return {};
     }
@@ -185,205 +169,231 @@ async function parseBody(req: VercelRequest): Promise<Record<string, unknown>> {
     const raw = await readRawBody(req);
     if (!raw.trim()) return {};
     const parsed = JSON.parse(raw);
-    return parsed && typeof parsed === 'object' ? (parsed as Record<string, unknown>) : {};
+    return parsed && typeof parsed === 'object' ? parsed : {};
   } catch {
     return {};
   }
 }
 
-function sendJson(res: VercelResponse, statusCode: number, payload: unknown) {
-  if (typeof res.status === 'function' && typeof res.json === 'function') {
-    res.status(statusCode).json(payload);
-    return;
-  }
+function sendJson(res, statusCode, payload) {
   res.statusCode = statusCode;
   res.setHeader('Content-Type', 'application/json; charset=utf-8');
+  res.setHeader('Cache-Control', 'no-store');
   res.end(JSON.stringify(payload));
 }
 
-export default async function handler(req: VercelRequest, res: VercelResponse) {
-  if (req.method !== 'POST') {
-    sendJson(res, 405, { sent: false, configured: true, message: 'Method not allowed.' });
-    return;
-  }
+export default async function handler(req, res) {
+  try {
+    const resendApiKey = cleanEnv(process.env.RESEND_API_KEY);
+    const smtpHost = cleanEnv(process.env.SMTP_HOST);
+    const smtpUser = cleanEnv(process.env.SMTP_USER);
+    const smtpPass = cleanEnv(process.env.SMTP_PASS);
+    const smtpPort = Number(cleanEnv(process.env.SMTP_PORT) || 587);
 
-  const body = await parseBody(req);
-  const rawEmail = typeof body.email === 'string' ? body.email.replace(/[\r\n]/g, '').trim().toLowerCase() : '';
-  if (!rawEmail || rawEmail.length > 254 || !EMAIL_PATTERN.test(rawEmail)) {
-    sendJson(res, 400, { sent: false, configured: true, message: 'Please provide a valid email address.' });
-    return;
-  }
-
-  const name =
-    typeof body.name === 'string'
-      ? body.name.replace(/[\r\n]+/g, ' ').trim().slice(0, 120)
-      : '';
-  const role: 'Creator' | 'Brand' = body.role === 'Brand' ? 'Brand' : 'Creator';
-  const allowResend = Boolean(body.allowResend);
-
-  const forwarded = req.headers['x-forwarded-for'];
-  const clientIp = Array.isArray(forwarded)
-    ? forwarded[0]
-    : typeof forwarded === 'string'
-      ? forwarded.split(',')[0]?.trim() || 'unknown'
-      : req.socket?.remoteAddress || 'unknown';
-
-  const now = Date.now();
-  const existing = (ipBuckets.get(clientIp) ?? []).filter((ts) => now - ts < IP_WINDOW_MS);
-  if (existing.length >= MAX_REQUESTS_PER_IP) {
-    sendJson(res, 429, {
-      sent: false,
-      configured: true,
-      message: 'Too many email requests from this network. Please wait a few minutes.',
-    });
-    return;
-  }
-  existing.push(now);
-  ipBuckets.set(clientIp, existing);
-
-  if (!allowResend) {
-    const lastSent = recentRecipientSends.get(rawEmail);
-    if (lastSent && now - lastSent < EMAIL_COOLDOWN_MS) {
-      sendJson(res, 429, {
-        sent: false,
-        configured: true,
-        message: 'A welcome email was already sent to this address recently.',
+    // Safe diagnostic GET check (exposes no secrets)
+    if (req.method === 'GET') {
+      const provider = resendApiKey
+        ? 'resend'
+        : smtpHost && smtpUser && smtpPass
+          ? 'smtp'
+          : null;
+      sendJson(res, 200, {
+        ok: true,
+        configured: Boolean(provider),
+        provider,
       });
       return;
     }
-  }
 
-  const proto =
-    typeof req.headers['x-forwarded-proto'] === 'string'
-      ? req.headers['x-forwarded-proto']
-      : 'https';
-  const host =
-    typeof req.headers['x-forwarded-host'] === 'string'
-      ? req.headers['x-forwarded-host']
-      : typeof req.headers.host === 'string'
-        ? req.headers.host
+    if (req.method !== 'POST') {
+      sendJson(res, 405, { sent: false, configured: true, message: 'Method not allowed.' });
+      return;
+    }
+
+    const body = await parseBody(req);
+    const rawEmail =
+      typeof body.email === 'string'
+        ? body.email.replace(/[\r\n]/g, '').trim().toLowerCase()
         : '';
-  const siteOrigin = host ? `${proto}://${host}` : cleanEnv(process.env.APP_URL) || 'https://collab.in';
-  const replyTo = cleanEnv(process.env.EMAIL_REPLY_TO) || 'hello@collab.in';
-  const { subject, html, text } = buildHtmlAndText(name, role, siteOrigin);
-
-  // Provider 1: Resend
-  const resendApiKey = cleanEnv(process.env.RESEND_API_KEY);
-  if (resendApiKey) {
-    const fromAddress = cleanEnv(process.env.EMAIL_FROM) || 'COLLAB <hello@collab.in>';
-    try {
-      const response = await fetch('https://api.resend.com/emails', {
-        method: 'POST',
-        headers: {
-          Authorization: `Bearer ${resendApiKey}`,
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify({
-          from: fromAddress,
-          to: [rawEmail],
-          reply_to: replyTo,
-          subject,
-          html,
-          text,
-        }),
+    if (!rawEmail || rawEmail.length > 254 || !EMAIL_PATTERN.test(rawEmail)) {
+      sendJson(res, 400, {
+        sent: false,
+        configured: true,
+        message: 'Please provide a valid email address.',
       });
+      return;
+    }
 
-      if (!response.ok) {
-        const errJson = (await response.json().catch(() => null)) as { message?: string } | null;
-        const reason =
-          typeof errJson?.message === 'string' && errJson.message.trim()
-            ? errJson.message.trim().slice(0, 220)
-            : 'Verify your sender domain and EMAIL_FROM in Resend.';
+    const name =
+      typeof body.name === 'string'
+        ? body.name.replace(/[\r\n]+/g, ' ').trim().slice(0, 120)
+        : '';
+    const role = body.role === 'Brand' ? 'Brand' : 'Creator';
+    const allowResend = Boolean(body.allowResend);
+
+    const forwarded = req.headers?.['x-forwarded-for'];
+    const clientIp = Array.isArray(forwarded)
+      ? forwarded[0]
+      : typeof forwarded === 'string'
+        ? forwarded.split(',')[0]?.trim() || 'unknown'
+        : req.socket?.remoteAddress || 'unknown';
+
+    const now = Date.now();
+    const existing = (ipBuckets.get(clientIp) ?? []).filter((ts) => now - ts < IP_WINDOW_MS);
+    if (existing.length >= MAX_REQUESTS_PER_IP) {
+      sendJson(res, 429, {
+        sent: false,
+        configured: true,
+        message: 'Too many email requests from this network. Please wait a few minutes.',
+      });
+      return;
+    }
+    existing.push(now);
+    ipBuckets.set(clientIp, existing);
+
+    if (!allowResend) {
+      const lastSent = recentRecipientSends.get(rawEmail);
+      if (lastSent && now - lastSent < EMAIL_COOLDOWN_MS) {
+        sendJson(res, 429, {
+          sent: false,
+          configured: true,
+          message: 'A welcome email was already sent to this address recently.',
+        });
+        return;
+      }
+    }
+
+    const proto =
+      typeof req.headers?.['x-forwarded-proto'] === 'string'
+        ? req.headers['x-forwarded-proto']
+        : 'https';
+    const host =
+      typeof req.headers?.['x-forwarded-host'] === 'string'
+        ? req.headers['x-forwarded-host']
+        : typeof req.headers?.host === 'string'
+          ? req.headers.host
+          : '';
+    const siteOrigin = host
+      ? `${proto}://${host}`
+      : cleanEnv(process.env.APP_URL) || 'https://collab.in';
+    const replyTo = cleanEnv(process.env.EMAIL_REPLY_TO) || 'hello@collab.in';
+    const { subject, html, text } = buildHtmlAndText(name, role, siteOrigin);
+
+    // Provider 1: Resend (uses native fetch — zero external packages needed)
+    if (resendApiKey) {
+      const fromAddress = cleanEnv(process.env.EMAIL_FROM) || 'COLLAB <hello@collab.in>';
+      try {
+        const response = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${resendApiKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            from: fromAddress,
+            to: [rawEmail],
+            reply_to: replyTo,
+            subject,
+            html,
+            text,
+          }),
+        });
+
+        if (!response.ok) {
+          const errJson = await response.json().catch(() => null);
+          const reason =
+            typeof errJson?.message === 'string' && errJson.message.trim()
+              ? errJson.message.trim().slice(0, 220)
+              : 'Verify your sender domain and EMAIL_FROM in Resend.';
+          sendJson(res, 502, {
+            sent: false,
+            configured: true,
+            provider: 'resend',
+            message: `Resend rejected delivery: ${reason}`,
+          });
+          return;
+        }
+
+        recentRecipientSends.set(rawEmail, now);
+        sendJson(res, 200, {
+          sent: true,
+          configured: true,
+          provider: 'resend',
+          message: 'Welcome pre-release email sent via Resend.',
+        });
+        return;
+      } catch {
         sendJson(res, 502, {
           sent: false,
           configured: true,
           provider: 'resend',
-          message: `Resend rejected delivery: ${reason}`,
+          message: 'Could not connect to Resend API.',
         });
         return;
       }
-
-      recentRecipientSends.set(rawEmail, now);
-      sendJson(res, 200, {
-        sent: true,
-        configured: true,
-        provider: 'resend',
-        message: 'Welcome pre-release email sent via Resend.',
-      });
-      return;
-    } catch {
-      sendJson(res, 502, {
-        sent: false,
-        configured: true,
-        provider: 'resend',
-        message: 'Could not connect to Resend API.',
-      });
-      return;
     }
-  }
 
-  // Provider 2: SMTP
-  const smtpHost = cleanEnv(process.env.SMTP_HOST);
-  const smtpUser = cleanEnv(process.env.SMTP_USER);
-  const smtpPass = cleanEnv(process.env.SMTP_PASS);
-  const smtpPort = Number(cleanEnv(process.env.SMTP_PORT) || 587);
+    // Provider 2: SMTP (loads nodemailer dynamically only when SMTP is configured)
+    if (smtpHost && smtpUser && smtpPass) {
+      const fromAddress = cleanEnv(process.env.EMAIL_FROM) || `COLLAB <${smtpUser}>`;
+      try {
+        const nodemailerMod = await import('nodemailer');
+        const nodemailer = nodemailerMod.default ?? nodemailerMod;
+        const transporter = nodemailer.createTransport({
+          host: smtpHost,
+          port: Number.isFinite(smtpPort) ? smtpPort : 587,
+          secure: smtpPort === 465,
+          auth: { user: smtpUser, pass: smtpPass },
+        });
 
-  if (smtpHost && smtpUser && smtpPass) {
-    const fromAddress = cleanEnv(process.env.EMAIL_FROM) || `COLLAB <${smtpUser}>`;
-    try {
-      const transporter = nodemailer.createTransport({
-        host: smtpHost,
-        port: Number.isFinite(smtpPort) ? smtpPort : 587,
-        secure: smtpPort === 465,
-        auth: { user: smtpUser, pass: smtpPass },
-      });
+        await transporter.sendMail({
+          from: fromAddress,
+          to: rawEmail,
+          replyTo,
+          subject,
+          html,
+          text,
+        });
 
-      await transporter.sendMail({
-        from: fromAddress,
-        to: rawEmail,
-        replyTo,
-        subject,
-        html,
-        text,
-      });
-
-      recentRecipientSends.set(rawEmail, now);
-      sendJson(res, 200, {
-        sent: true,
-        configured: true,
-        provider: 'smtp',
-        message: 'Welcome pre-release email sent via SMTP.',
-      });
-      return;
-    } catch (err) {
-      const code =
-        typeof err === 'object' && err !== null && 'code' in err
-          ? String((err as { code?: unknown }).code ?? '')
-          : '';
-      const responseCode =
-        typeof err === 'object' && err !== null && 'responseCode' in err
-          ? Number((err as { responseCode?: unknown }).responseCode)
-          : 0;
-      const hint =
-        responseCode === 535 || code === 'EAUTH'
-          ? 'Authentication failed — check SMTP_USER and use a 16-character App Password for SMTP_PASS.'
-          : code === 'ECONNECTION' || code === 'ETIMEDOUT'
-            ? `Could not connect to ${smtpHost}:${smtpPort}. Verify SMTP_HOST and SMTP_PORT.`
-            : 'SMTP delivery failed. Verify SMTP credentials and EMAIL_FROM.';
-      sendJson(res, 502, {
-        sent: false,
-        configured: true,
-        provider: 'smtp',
-        message: hint,
-      });
-      return;
+        recentRecipientSends.set(rawEmail, now);
+        sendJson(res, 200, {
+          sent: true,
+          configured: true,
+          provider: 'smtp',
+          message: 'Welcome pre-release email sent via SMTP.',
+        });
+        return;
+      } catch (err) {
+        const code = err && typeof err === 'object' && 'code' in err ? String(err.code ?? '') : '';
+        const responseCode =
+          err && typeof err === 'object' && 'responseCode' in err ? Number(err.responseCode) : 0;
+        const hint =
+          responseCode === 535 || code === 'EAUTH'
+            ? 'Authentication failed — check SMTP_USER and use a 16-character App Password for SMTP_PASS.'
+            : code === 'ECONNECTION' || code === 'ETIMEDOUT'
+              ? `Could not connect to ${smtpHost}:${smtpPort}. Verify SMTP_HOST and SMTP_PORT.`
+              : 'SMTP delivery failed. Verify SMTP credentials and EMAIL_FROM.';
+        sendJson(res, 502, {
+          sent: false,
+          configured: true,
+          provider: 'smtp',
+          message: hint,
+        });
+        return;
+      }
     }
-  }
 
-  sendJson(res, 200, {
-    sent: false,
-    configured: false,
-    message:
-      'Email delivery is not configured yet. Add RESEND_API_KEY or SMTP_HOST/SMTP_USER/SMTP_PASS to environment variables and redeploy.',
-  });
+    sendJson(res, 200, {
+      sent: false,
+      configured: false,
+      message:
+        'Email delivery is not configured yet. Add RESEND_API_KEY or SMTP_HOST/SMTP_USER/SMTP_PASS to environment variables and redeploy.',
+    });
+  } catch {
+    sendJson(res, 500, {
+      sent: false,
+      configured: true,
+      message: 'Unexpected server error while sending welcome email.',
+    });
+  }
 }

@@ -3,7 +3,7 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
-import { sendWelcomeEmailServer } from './src/lib/email/sendWelcomeEmailServer';
+import sendWelcomeEmailHandler from './api/send-welcome-email.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -15,28 +15,8 @@ async function startServer() {
   app.set('trust proxy', 1);
   app.use(express.json({ limit: '16kb' }));
 
-  app.post('/api/send-welcome-email', async (req, res) => {
-    const body = (req.body && typeof req.body === 'object' ? req.body : {}) as Record<
-      string,
-      unknown
-    >;
-
-    const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
-    const proto = req.get('x-forwarded-proto') || req.protocol || 'https';
-    const host = req.get('x-forwarded-host') || req.get('host') || '';
-    const siteOrigin = host ? `${proto}://${host}` : undefined;
-
-    const result = await sendWelcomeEmailServer(
-      {
-        email: body.email,
-        name: body.name,
-        role: body.role,
-        allowResend: Boolean(body.allowResend),
-      },
-      { clientIp, siteOrigin }
-    );
-
-    res.status(result.status).json(result.body);
+  app.all('/api/send-welcome-email', async (req, res) => {
+    await sendWelcomeEmailHandler(req, res);
   });
 
   if (process.env.NODE_ENV !== 'production') {
