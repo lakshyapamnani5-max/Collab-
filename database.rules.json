@@ -13,6 +13,29 @@
           ".validate": false
         }
       }
+    },
+    "web_analytics": {
+      ".read": "auth != null && auth.token.email_verified == true && (auth.token.email == 'lakshaypamnani2@gmail.com' || auth.token.email == 'diyaartani003@gmail.com')",
+      ".write": "auth != null && auth.token.email_verified == true && (auth.token.email == 'lakshaypamnani2@gmail.com' || auth.token.email == 'diyaartani003@gmail.com')",
+      "active_sessions": {
+        "$sessionId": {
+          ".write": "$sessionId.length >= 8 && $sessionId.length <= 64",
+          ".validate": "!newData.exists() || (newData.hasChildren(['sessionId', 'visitorId', 'page', 'deviceType', 'deviceModel', 'browser', 'os', 'screen', 'referrer', 'utmSource', 'timezone', 'language', 'startedAt', 'lastSeen', 'pageViews']) && newData.child('sessionId').isString() && newData.child('sessionId').val() == $sessionId && newData.child('visitorId').isString() && newData.child('visitorId').val().length <= 64 && newData.child('page').isString() && newData.child('page').val().length <= 120 && (newData.child('deviceType').val() == 'Phone' || newData.child('deviceType').val() == 'Tablet' || newData.child('deviceType').val() == 'Desktop') && newData.child('deviceModel').isString() && newData.child('deviceModel').val().length <= 48 && newData.child('browser').isString() && newData.child('browser').val().length <= 36 && newData.child('os').isString() && newData.child('os').val().length <= 36 && newData.child('screen').isString() && newData.child('screen').val().length <= 24 && newData.child('referrer').isString() && newData.child('referrer').val().length <= 80 && newData.child('utmSource').isString() && newData.child('utmSource').val().length <= 48 && newData.child('timezone').isString() && newData.child('timezone').val().length <= 64 && newData.child('language').isString() && newData.child('language').val().length <= 24 && newData.child('startedAt').isNumber() && newData.child('lastSeen').isNumber() && newData.child('pageViews').isNumber())",
+          "$other": {
+            ".validate": false
+          }
+        }
+      },
+      "events": {
+        ".indexOn": ["timestamp"],
+        "$eventId": {
+          ".write": "(!data.exists() && newData.exists()) || (auth != null && auth.token.email_verified == true && (auth.token.email == 'lakshaypamnani2@gmail.com' || auth.token.email == 'diyaartani003@gmail.com'))",
+          ".validate": "!newData.exists() || (newData.hasChildren(['id', 'visitorId', 'sessionId', 'page', 'deviceType', 'deviceModel', 'browser', 'os', 'screen', 'referrer', 'utmSource', 'timezone', 'language', 'timestamp']) && newData.child('id').isString() && newData.child('id').val() == $eventId && newData.child('visitorId').isString() && newData.child('visitorId').val().length <= 64 && newData.child('sessionId').isString() && newData.child('sessionId').val().length <= 64 && newData.child('page').isString() && newData.child('page').val().length <= 120 && (newData.child('deviceType').val() == 'Phone' || newData.child('deviceType').val() == 'Tablet' || newData.child('deviceType').val() == 'Desktop') && newData.child('deviceModel').isString() && newData.child('deviceModel').val().length <= 48 && newData.child('browser').isString() && newData.child('browser').val().length <= 36 && newData.child('os').isString() && newData.child('os').val().length <= 36 && newData.child('screen').isString() && newData.child('screen').val().length <= 24 && newData.child('referrer').isString() && newData.child('referrer').val().length <= 80 && newData.child('utmSource').isString() && newData.child('utmSource').val().length <= 48 && newData.child('timezone').isString() && newData.child('timezone').val().length <= 64 && newData.child('language').isString() && newData.child('language').val().length <= 24 && newData.child('timestamp').isNumber())",
+          "$other": {
+            ".validate": false
+          }
+        }
+      }
     }
   }
 }

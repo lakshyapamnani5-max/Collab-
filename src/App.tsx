@@ -5,6 +5,7 @@
 
 import { useEffect } from 'react';
 import { MotionConfig } from 'motion/react';
+import { useWebAnalyticsTracker } from './lib/analytics/tracker';
 import { ResolvedRoute, RouterProvider, useRouter } from './lib/router';
 import { AboutPage } from './pages/AboutPage';
 import { AdminInboxPage } from './pages/AdminInboxPage';
@@ -24,14 +25,16 @@ const PAGE_TITLES: Record<ResolvedRoute, string> = {
   '/brands': 'For Brands — COLLAB',
   '/about': 'About — COLLAB',
   '/early-access': 'Join Early Access — COLLAB',
-  '/admin': 'Admin Inbox — COLLAB',
+  '/admin': 'Admin Console — COLLAB',
   '/privacy': 'Privacy Policy — COLLAB',
   '/terms': 'Terms & Conditions — COLLAB',
   '/404': '404 — Page Not Found — COLLAB',
 };
 
 function AppRoutes() {
-  const { route } = useRouter();
+  const { route, pathname } = useRouter();
+
+  useWebAnalyticsTracker(route, pathname);
 
   useEffect(() => {
     document.title = PAGE_TITLES[route];

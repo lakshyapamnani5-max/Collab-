@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { User, onAuthStateChanged, signInWithPopup, signOut } from 'firebase/auth';
 import {
+  Activity,
   AlertCircle,
   ArrowDownUp,
   ArrowLeft,
   Download,
   Eye,
+  Inbox,
   Instagram,
   Loader2,
   Lock,
@@ -18,9 +20,16 @@ import {
   Trash2,
   X,
 } from 'lucide-react';
+import { AdminAnalyticsPanel } from '../components/AdminAnalyticsPanel';
 import { AdminEmailBuilderModal } from '../components/AdminEmailBuilderModal';
 import { CollabLogoMark } from '../components/CollabLogoMark';
 import { SITE_CONFIG } from '../config/site';
+import {
+  ACTIVE_SESSION_TTL_MS,
+  subscribeAnalyticsEvents,
+  subscribeLiveSessions,
+} from '../lib/analytics/adminRepository';
+import { ActiveVisitorSession, PageViewEvent } from '../lib/analytics/types';
 import {
   AccountRole,
   EarlyAccessRecord,
@@ -89,9 +98,16 @@ export function AdminInboxPage() {
   const [authBusy, setAuthBusy] = useState(false);
   const [authError, setAuthError] = useState<string | null>(null);
 
+  const [adminTab, setAdminTab] = useState<'inbox' | 'analytics'>('inbox');
   const [records, setRecords] = useState<EarlyAccessRecord[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  const [liveSessions, setLiveSessions] = useState<ActiveVisitorSession[]>([]);
+  const [analyticsEvents, setAnalyticsEvents] = useState<PageViewEvent[]>([]);
+  const [analyticsLoading, setAnalyticsLoading] = useState(false);
+  const [analyticsError, setAnalyticsError] = useState<string | null>(null);
+  const [analyticsPermissionDenied, setAnalyticsPermissionDenied] = useState(false);
 
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<RoleFilter>('All');
@@ -178,6 +194,56 @@ export function AdminInboxPage() {
       active = false;
     };
   }, [authReady, authorized]);
+
+  // Subscribe to live Web Analytics presence + pageviews for authorized admins
+  useEffect(() => {
+    if (!authReady || !authorized) {
+      setLiveSessions([]);
+      setAnalyticsEvents([]);
+      setAnalyticsLoading(false);
+      setAnalyticsError(null);
+      setAnalyticsPermissionDenied(false);
+      return;
+    }
+
+    setAnalyticsLoading(true);
+    setAnalyticsError(null);
+    setAnalyticsPermissionDenied(false);
+
+    const unsubSessions = subscribeLiveSessions(
+      (sessions) => {
+        setLiveSessions(sessions);
+        setAnalyticsLoading(false);
+      },
+      (msg, denied) => {
+        setAnalyticsError(msg);
+        if (denied) setAnalyticsPermissionDenied(true);
+        setAnalyticsLoading(false);
+      }
+    );
+
+    const unsubEvents = subscribeAnalyticsEvents(
+      (events) => {
+        setAnalyticsEvents(events);
+        setAnalyticsLoading(false);
+      },
+      (msg, denied) => {
+        setAnalyticsError(msg);
+        if (denied) setAnalyticsPermissionDenied(true);
+        setAnalyticsLoading(false);
+      }
+    );
+
+    return () => {
+      unsubSessions();
+      unsubEvents();
+    };
+  }, [authReady, authorized]);
+
+  const liveOnlineCount = useMemo(() => {
+    const cutoff = Date.now() - ACTIVE_SESSION_TTL_MS;
+    return liveSessions.filter((s) => s.lastSeen >= cutoff).length;
+  }, [liveSessions]);
 
   useEffect(() => {
     if (!confirmClearOpen && !previewEmailOpen && !instagramModalOpen) return;
@@ -616,9 +682,94 @@ export function AdminInboxPage() {
         </main>
       ) : (
         /* ===================================================================
-           STATE 4: AUTHORIZED ADMIN INBOX (LIVE REALTIME DB)
+           STATE 4: AUTHORIZED ADMIN CONSOLE (INBOX + LIVE WEB ANALYTICS)
         ==================================================================== */
-        <main className="mx-auto w-full max-w-6xl px-6 lg:px-8 py-12 lg:py-16">
+        <main className="mx-auto w-full max-w-6xl px-6 lg:px-8 py-10 lg:py-14">
+          {/* Primary Admin Section Tabs */}
+          <div className="mb-8 flex flex-wrap items-center justify-between gap-4 border-b border-white/[0.08] pb-5">
+            <div
+              role="tablist"
+              aria-label="Admin sections"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/[0.08] bg-[#0D0818] p-1"
+            >
+              <button
+                type="button"
+                role="tab"
+                aria-selected={adminTab === 'inbox'}
+                onClick={() => setAdminTab('inbox')}
+                className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+                  adminTab === 'inbox'
+                    ? 'bg-[#7928E8] text-white'
+                    : 'text-[#AAA4B7] hover:text-white'
+                }`}
+              >
+                <Inbox className="w-3.5 h-3.5" strokeWidth={1.8} />
+                <span>Early Access Inbox</span>
+                <span
+                  className={`rounded-md px-1.5 py-0.5 text-[10px] font-mono tabular-nums ${
+                    adminTab === 'inbox'
+                      ? 'bg-white/15 text-white'
+                      : 'bg-white/[0.06] text-[#AAA4B7]'
+                  }`}
+                >
+                  {counts.total}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                role="tab"
+                aria-selected={adminTab === 'analytics'}
+                onClick={() => setAdminTab('analytics')}
+                className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs font-medium transition-colors whitespace-nowrap ${
+                  adminTab === 'analytics'
+                    ? 'bg-[#7928E8] text-white'
+                    : 'text-[#AAA4B7] hover:text-white'
+                }`}
+              >
+                <Activity className="w-3.5 h-3.5" strokeWidth={1.8} />
+                <span>Live Web Analytics</span>
+                <span className="inline-flex items-center gap-1.5 rounded-md bg-emerald-500/15 px-1.5 py-0.5 text-[10px] font-mono text-emerald-300 tabular-nums">
+                  <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                  {liveOnlineCount} live
+                </span>
+              </button>
+            </div>
+
+            {actionNotice && adminTab === 'analytics' && (
+              <div
+                role="status"
+                className="flex items-center gap-3 rounded-xl border border-[#A348F5]/30 bg-[#7928E8]/10 px-3.5 py-2 text-xs text-white/90"
+              >
+                <span>{actionNotice}</span>
+                <button
+                  type="button"
+                  onClick={() => setActionNotice(null)}
+                  aria-label="Dismiss message"
+                  className="text-[#AAA4B7] hover:text-white"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+          </div>
+
+          {adminTab === 'analytics' ? (
+            <AdminAnalyticsPanel
+              activeSessions={liveSessions}
+              events={analyticsEvents}
+              loading={analyticsLoading}
+              error={analyticsError}
+              permissionDenied={analyticsPermissionDenied}
+              totalSignups={counts.total}
+              onNotice={(msg) => {
+                setAnalyticsError(null);
+                setActionNotice(msg);
+              }}
+              onError={(msg) => setAnalyticsError(msg)}
+            />
+          ) : (
+            <>
           <div className="flex flex-col md:flex-row md:items-end justify-between gap-6">
             <div>
               <p className="text-[11px] font-medium tracking-[0.24em] text-[#A348F5] uppercase">
@@ -956,6 +1107,8 @@ export function AdminInboxPage() {
               </div>
             )}
           </div>
+            </>
+          )}
         </main>
       )}
 
